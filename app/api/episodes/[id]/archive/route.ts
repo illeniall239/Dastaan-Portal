@@ -59,7 +59,25 @@ export async function PATCH(
   if (!archive && !episode.archived_at)
     return NextResponse.json({ message: "Already active" });
 
-  // Update all versions of this episode (same project + episode_number)
+  // Restoring: a replacement logged since then is the live episode, so it must be archived first
+  if (!archive && episode.call_report_id) {
+    const { count } = await admin
+      .from("episodes")
+      .select("id", { count: "exact", head: true })
+      .eq("call_report_id", episode.call_report_id)
+      .eq("episode_number", episode.episode_number)
+      .is("archived_at", null);
+    if (count)
+      return NextResponse.json(
+        { error: `Episode ${episode.episode_number} has been logged again since it was archived. Archive that one first to restore this one.` },
+        { status: 409 }
+      );
+  }
+
+  // Update all versions of this episode (same project + episode_number). Archive touches only the
+  // live versions and restore only the versions archived together with this one, so an earlier
+  // archived copy of the same episode number is never re-stamped or restored alongside.
+  // The database clears is_current on archive and sets it back on the latest version on restore.
   const updateData = archive
     ? { archived_at: new Date().toISOString(), archived_by: user.id }
     : { archived_at: null, archived_by: null };
@@ -75,9 +93,21 @@ export async function PATCH(
     updateQuery = updateQuery.eq("id", id);
   }
 
+  updateQuery = archive
+    ? updateQuery.is("archived_at", null)
+    : updateQuery.eq("archived_at", episode.archived_at);
+
   const { error: updateErr } = await updateQuery;
-  if (updateErr)
+  if (updateErr) {
+    // A replacement logged between the check above and this update: the database refuses the restore
+    // (its restore trigger or the unique version index, both unique_violation)
+    if (!archive && updateErr.code === "23505")
+      return NextResponse.json(
+        { error: `Episode ${episode.episode_number} has been logged again since it was archived. Archive that one first to restore this one.` },
+        { status: 409 }
+      );
     return NextResponse.json({ error: "Failed to update" }, { status: 500 });
+  }
 
   // Audit
   const ctx = getRequestContext(request);

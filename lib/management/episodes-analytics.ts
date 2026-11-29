@@ -65,7 +65,7 @@ export async function getEpisodeOverview(): Promise<EpisodeOverview> {
     // Get all episodes
     const { data: episodes } = await supabase
       .from("episodes")
-      .select("id, call_report_id, story_id, no_of_pages, no_of_scenes");
+      .select("id, call_report_id, story_id, no_of_pages, no_of_scenes").is("archived_at", null);
 
     // Get evaluated episodes
     const { data: evaluations } = await supabase
@@ -133,7 +133,7 @@ export async function getEpisodicEvaluationOverview(): Promise<EpisodicEvaluatio
 
     const { data: episodes } = await supabase
       .from("episodes")
-      .select("id");
+      .select("id").is("archived_at", null);
 
     const totalEvaluations = evaluations?.length || 0;
     const totalEpisodes = episodes?.length || 0;
@@ -217,7 +217,7 @@ export async function getEpisodeProductionTrends(days: number = 90): Promise<Epi
   try {
     const { data: episodes } = await supabase
       .from("episodes")
-      .select("created_at, call_report_id, story_id")
+      .select("created_at, call_report_id, story_id").is("archived_at", null)
       .gte("created_at", new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString())
       .order("created_at", { ascending: true });
 
@@ -273,7 +273,7 @@ export async function getQualityDistribution(): Promise<QualityDistribution> {
   try {
     const { data: episodes } = await supabase
       .from("episodes")
-      .select("no_of_pages, no_of_scenes");
+      .select("no_of_pages, no_of_scenes").is("archived_at", null);
 
     if (!episodes || episodes.length === 0) {
       return {

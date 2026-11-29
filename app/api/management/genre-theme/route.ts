@@ -43,7 +43,7 @@ export async function GET() {
         .eq("meeting_type", "call_report")
         .order("id").range(f, t)),
       // Counted the same way as the Production Phases chart
-      fetchAll<any>((f, t) => admin.from("episodes").select("id, call_report_id")
+      fetchAll<any>((f, t) => admin.from("episodes").select("id, call_report_id").is("archived_at", null)
         .eq("is_current", true).not("call_report_id", "is", null).order("id").range(f, t)),
       fetchAll<any>((f, t) => admin.from("negotiations").select("id, call_report_id, estimated_episodes")
         .not("call_report_id", "is", null).order("id").range(f, t)),

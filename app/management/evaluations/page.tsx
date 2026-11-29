@@ -50,7 +50,7 @@ export default async function ManagementEvaluationsPage() {
         id,
         working_title
       )
-    `)
+    `).is("archived_at", null)
     .order("created_at", { ascending: false })
     .limit(100);
 

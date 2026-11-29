@@ -287,7 +287,7 @@ export async function loadProjectSummaries(
       .select(`id, call_report_id, working_title, writer_name, genre, theme, content_type, target_slot, total_episodes, created_at, created_by, ${TEXT_FIELDS.join(", ")}, team:teams!call_reports_team_id_fkey(name, team_head:users!teams_team_head_id_fkey(name)), commercial_positioning, audience_focus`)
       .eq("meeting_type", "call_report").is("archived_at", null).order("id").range(f, t)),
     // Counted the same way as the dashboard's Production Phases chart
-    fetchAll<any>((f, t) => admin.from("episodes").select("id, call_report_id")
+    fetchAll<any>((f, t) => admin.from("episodes").select("id, call_report_id").is("archived_at", null)
       .eq("is_current", true).not("call_report_id", "is", null).order("id").range(f, t)),
     fetchAll<any>((f, t) => admin.from("negotiations").select("id, call_report_id, estimated_episodes")
       .not("call_report_id", "is", null).order("id").range(f, t)),

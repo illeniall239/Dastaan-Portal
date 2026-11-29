@@ -98,7 +98,7 @@ export default async function EvaluatorTeamPage() {
         .from("episodes")
         .select(
           "id, call_report_id, episode_number, title, initial_assessment"
-        )
+        ).is("archived_at", null)
         .in("call_report_id", crIds)
         .order("episode_number")
     : { data: [] };

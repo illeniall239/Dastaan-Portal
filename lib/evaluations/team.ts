@@ -107,7 +107,7 @@ export async function getTeamWorkItems(teamId: string): Promise<TeamWorkItems> {
   const { data: episodes } = crIds.length > 0
     ? await supabase
       .from('episodes')
-      .select('id, episode_number, title, call_report_id, initial_assessment, average_initial_assessment, assessment_count')
+      .select('id, episode_number, title, call_report_id, initial_assessment, average_initial_assessment, assessment_count').is('archived_at', null)
       .in('call_report_id', crIds)
       .order('episode_number')
     : { data: [] };

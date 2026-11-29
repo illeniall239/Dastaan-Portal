@@ -16,6 +16,7 @@ export async function getEpisodesForEvaluationServer() {
       call_report:call_reports(working_title, writer_name),
       story:stories(title, status)
     `)
+    .is("archived_at", null)
     .order("created_at", { ascending: false });
 
   if (error) {

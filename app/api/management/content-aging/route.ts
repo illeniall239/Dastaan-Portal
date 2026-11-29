@@ -137,7 +137,7 @@ export async function GET(request: NextRequest) {
     // 2. Fetch episodes for these call reports
     const { data: episodes, error: epErr } = await admin
       .from("episodes")
-      .select("id, call_report_id, episode_number, created_at, original_submission_date")
+      .select("id, call_report_id, episode_number, created_at, original_submission_date").is("archived_at", null)
       .in("call_report_id", reportIds)
       .eq("is_current", true)
       .order("episode_number", { ascending: true });

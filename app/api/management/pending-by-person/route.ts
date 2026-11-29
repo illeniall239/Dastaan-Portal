@@ -37,7 +37,7 @@ export async function GET(request: NextRequest) {
       admin.from("call_reports").select("id, team_id, working_title, created_at, original_submission_date").is("archived_at", null).eq("meeting_type", "call_report"),
       admin.from("evaluator_forms").select("evaluator_id, call_report_id").not("submitted_at", "is", null),
       // More than 1000 rows: read every page
-      fetchAll((from, to) => admin.from("episodes").select("id, call_report_id, episode_number, title, created_at, original_submission_date").not("call_report_id", "is", null).order("id").range(from, to)),
+      fetchAll((from, to) => admin.from("episodes").select("id, call_report_id, episode_number, title, created_at, original_submission_date").is("archived_at", null).not("call_report_id", "is", null).order("id").range(from, to)),
       fetchAll((from, to) => admin.from("episodic_evaluations").select("evaluator_id, episode_id").not("submitted_at", "is", null).not("overall_average", "is", null).order("id").range(from, to)),
       getProjectRatings(),
     ]);

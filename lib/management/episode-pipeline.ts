@@ -90,7 +90,7 @@ export async function getDramasWithEpisodes(): Promise<DramaWithEpisodes[]> {
   // Step 2: Fetch ALL episodes for these call reports
   const { data: episodes, error: episodesError } = await supabase
     .from('episodes')
-    .select('id, episode_number, call_report_id')
+    .select('id, episode_number, call_report_id').is('archived_at', null)
     .in('call_report_id', callReportIds);
 
   // Step 3: Fetch ALL evaluations separately to avoid nested query issues
@@ -170,7 +170,7 @@ export async function getEpisodesForDrama(callReportId: string): Promise<Episode
         id,
         evaluator_id
       )
-    `)
+    `).is('archived_at', null)
     .or(`call_report_id.eq.${callReportId},story_id.in.(select id from stories where call_report_id = '${callReportId}')`)
     .order('episode_number', { ascending: true });
 
@@ -239,7 +239,7 @@ export async function getAllEpisodesAndEvaluatorsBatch(
   // Query 1: Fetch episodes WITHOUT nested evaluations
   const { data: allEpisodes, error: episodesError } = await supabase
     .from('episodes')
-    .select('id, episode_number, call_report_id')
+    .select('id, episode_number, call_report_id').is('archived_at', null)
     .in('call_report_id', dramaIds)
     .order('episode_number', { ascending: true });
 
@@ -476,7 +476,7 @@ export async function getEventAnalysisForDrama(callReportId: string): Promise<Ev
           name
         )
       )
-    `)
+    `).is('archived_at', null)
     .eq('call_report_id', callReportId)
     .order('episode_number', { ascending: true });
 

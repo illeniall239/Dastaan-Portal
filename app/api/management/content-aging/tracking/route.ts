@@ -91,7 +91,7 @@ export async function GET(request: NextRequest) {
         episode_revisions(id, revision_number, created_at, original_submission_date),
         episodic_evaluations(episode_id, revision_id, submitted_at, original_submission_date, decision, evaluator_id, overall_average, overall_grade),
         episode_tracking(payment_request_date, payment_date, tracking_status)
-      `)
+      `).is("archived_at", null)
       .in("call_report_id", reportIds)
       .order("episode_number", { ascending: true });
 

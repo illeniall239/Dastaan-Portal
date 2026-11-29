@@ -29,7 +29,7 @@ export async function GET(request: NextRequest) {
 
     const [{ overall }, episodes] = await Promise.all([
       getProjectRatings(),
-      fetchAll<any>((f, t) => admin.from("episodes").select("id, call_report_id")
+      fetchAll<any>((f, t) => admin.from("episodes").select("id, call_report_id").is("archived_at", null)
         .not("call_report_id", "is", null).order("id").range(f, t)),
     ]);
 

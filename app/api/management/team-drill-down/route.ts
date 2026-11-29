@@ -146,7 +146,7 @@ async function fetchMetricData(
 
       const { data } = await admin
         .from("episodes")
-        .select("id, episode_number, title, created_at, approval_status, call_report:call_reports!call_report_id(working_title)")
+        .select("id, episode_number, title, created_at, approval_status, call_report:call_reports!call_report_id(working_title)").is("archived_at", null)
         .in("call_report_id", crIds)
         .order("created_at", { ascending: false })
         .limit(200);
@@ -233,7 +233,7 @@ async function fetchMetricData(
       // instead of fetching ALL episodic_evaluations globally
       const { data: episodes } = await admin
         .from("episodes")
-        .select("id, episode_number, title, call_report_id, created_at, original_submission_date, episodic_evaluations(id)")
+        .select("id, episode_number, title, call_report_id, created_at, original_submission_date, episodic_evaluations(id)").is("archived_at", null)
         .in("call_report_id", crIds)
         .not("episodic_evaluations.submitted_at", "is", null);
 

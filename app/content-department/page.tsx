@@ -71,7 +71,7 @@ async function DashboardContent({ userId, userRole, teamId }: { userId: string; 
 
   let episodesQuery = supabase
     .from("episodes")
-    .select("id", { count: "exact", head: true });
+    .select("id", { count: "exact", head: true }).is("archived_at", null);
 
   let chartCrQuery = adminClient
     .from("call_reports")
@@ -123,7 +123,7 @@ async function DashboardContent({ userId, userRole, teamId }: { userId: string; 
         .not("submitted_at", "is", null),
       adminClient
         .from("episodes")
-        .select("id, call_report_id, episode_number, initial_assessment")
+        .select("id, call_report_id, episode_number, initial_assessment").is("archived_at", null)
         .in("call_report_id", crIds)
         .eq("is_current", true)
         .order("episode_number", { ascending: true }),

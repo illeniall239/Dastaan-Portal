@@ -32,7 +32,7 @@ export async function GET(request: NextRequest) {
     if (filterCallReportId) {
       const { data: epRows } = await adminClient
         .from("episodes")
-        .select("id")
+        .select("id").is("archived_at", null)
         .eq("call_report_id", filterCallReportId);
       preFilteredEpisodeIds = (epRows || []).map(r => r.id);
       if (preFilteredEpisodeIds.length === 0) {

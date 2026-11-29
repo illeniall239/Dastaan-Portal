@@ -339,7 +339,7 @@ async function DashboardContent({ userId, userRole, teamId }: { userId: string; 
       // Fetch episodes for these call reports
       const { data: episodes } = await adminClient
         .from("episodes")
-        .select("id, call_report_id, episode_number")
+        .select("id, call_report_id, episode_number").is("archived_at", null)
         .in("call_report_id", ids)
         .eq("is_current", true);
 

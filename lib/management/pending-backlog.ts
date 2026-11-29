@@ -58,7 +58,7 @@ export async function getPendingBacklogByTeam(): Promise<PendingBacklogResult> {
     // More than 1000 rows: read every page
     fetchAll<any>((f, t) => admin
       .from("episodes")
-      .select("id, created_at, original_submission_date, call_report:call_reports!call_report_id(team_id)")
+      .select("id, created_at, original_submission_date, call_report:call_reports!call_report_id(team_id)").is("archived_at", null)
       .not("call_report_id", "is", null).order("id").range(f, t)),
     // Submitted episodic evaluations — include evaluator's team_id (denormalized)
     fetchAll<any>((f, t) => admin

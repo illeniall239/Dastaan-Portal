@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
 
     const { data: episodes } = await admin
       .from("episodes")
-      .select("id, created_at, original_submission_date, call_report:call_reports!call_report_id(team_id)")
+      .select("id, created_at, original_submission_date, call_report:call_reports!call_report_id(team_id)").is("archived_at", null)
       .not("call_report_id", "is", null)
       .gte("created_at", sixMonthsAgo.toISOString());
 

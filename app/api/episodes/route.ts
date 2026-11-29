@@ -415,6 +415,8 @@ export async function GET(request: NextRequest) {
 
     // Archive filtering: exclude archived by default
     const includeArchived = searchParams.get("include_archived") === "true";
+    // Archived episodes are never is_current (DB constraint), so listing them means current OR archived
+    const currentFilter = includeArchived ? "is_current.eq.true,archived_at.not.is.null" : "is_current.eq.true";
 
     // Validate query parameters
     const validation = episodesQuerySchema.safeParse(rawFilters);
@@ -492,7 +494,7 @@ export async function GET(request: NextRequest) {
           call_report:call_reports!inner(team_id)
         `)
         .not("call_report_id", "is", null)
-        .eq("is_current", true);
+        .or(currentFilter);
 
       if (!includeArchived) {
         allProjectsQuery = allProjectsQuery.is("archived_at", null);
@@ -527,7 +529,7 @@ export async function GET(request: NextRequest) {
           call_report:call_reports!inner(team_id)
         `)
         .not("call_report_id", "is", null)
-        .eq("is_current", true)
+        .or(currentFilter)
         .order("created_at", { ascending: false });
 
       if (!includeArchived) {
@@ -599,7 +601,7 @@ export async function GET(request: NextRequest) {
             story:stories(title, status)
           `, { count: "exact" })
           .in("call_report_id", projectIdsForPage)
-          .eq("is_current", true)
+          .or(currentFilter)
           .order("episode_number", { ascending: true });
 
         if (!includeArchived) {
@@ -645,7 +647,7 @@ export async function GET(request: NextRequest) {
 
       // Apply filters
       if (currentOnly) {
-        query = query.eq("is_current", true);
+        query = query.or(currentFilter);
       }
       if (!includeArchived) {
         query = query.is("archived_at", null);

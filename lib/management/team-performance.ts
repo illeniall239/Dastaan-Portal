@@ -266,7 +266,7 @@ export async function getAllTeamPerformanceCached(): Promise<TeamPerformanceExte
           .order("call_reports_created", { ascending: false }),
         supabase
           .from("episodes")
-          .select("id, call_report:call_reports!call_report_id(team_id)"),
+          .select("id, call_report:call_reports!call_report_id(team_id)").is("archived_at", null),
         supabase
           .from("episodic_evaluations")
           .select("id, evaluator:users!evaluator_id(team_id)"),

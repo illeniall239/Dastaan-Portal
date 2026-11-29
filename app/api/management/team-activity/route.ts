@@ -46,7 +46,7 @@ export async function GET(request: NextRequest) {
         .order("login_at", { ascending: false }),
       admin
         .from("episodes")
-        .select("id, logged_by, created_at, original_submission_date"),
+        .select("id, logged_by, created_at, original_submission_date").is("archived_at", null),
       admin
         .from("episodic_evaluations")
         .select("id, evaluator_id, episode_id, submitted_at, original_submission_date"),

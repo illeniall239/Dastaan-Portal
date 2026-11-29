@@ -112,7 +112,7 @@ export async function getContentDeliveryItemsPaginated(
     // Fetch episodes count grouped by call_report_id
     const { data: episodes } = await supabase
       .from('episodes')
-      .select('id, call_report_id')
+      .select('id, call_report_id').is('archived_at', null)
       .in('call_report_id', callReportIds);
 
     // Create a map of story_id to episode count

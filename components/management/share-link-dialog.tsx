@@ -63,7 +63,7 @@ export function ShareLinkDialog({
         const supabase = createClient();
         const { data, error } = await supabase
           .from("episodes")
-          .select("id, episode_number, title")
+          .select("id, episode_number, title").is("archived_at", null)
           .eq("call_report_id", contentId)
           .order("episode_number", { ascending: true });
 

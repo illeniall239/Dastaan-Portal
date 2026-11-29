@@ -89,7 +89,7 @@ export async function getTeamFeedbackStories(teamId: string | null) {
   // Episodes for these call reports
   const { data: episodes } = await admin
     .from("episodes")
-    .select("id, call_report_id, episode_number")
+    .select("id, call_report_id, episode_number").is("archived_at", null)
     .in("call_report_id", reportIds)
     .eq("is_current", true)
     .order("episode_number", { ascending: true });

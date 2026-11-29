@@ -20,7 +20,7 @@ export async function GET() {
         .is("archived_at", null)
         .eq("meeting_type", "call_report"),
       admin.from("episodes")
-        .select("id, call_report_id")
+        .select("id, call_report_id").is("archived_at", null)
         .eq("is_current", true)
         .not("call_report_id", "is", null),
       admin.from("negotiations")

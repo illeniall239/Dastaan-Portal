@@ -424,7 +424,7 @@ async function toolQueryEvaluations(
 
   // Resolve episode IDs so episodic_evaluations (q2) is also filtered
   if (effectiveCrIds) {
-    const { data: filteredEps } = await admin.from("episodes").select("id").in("call_report_id", effectiveCrIds);
+    const { data: filteredEps } = await admin.from("episodes").select("id").is("archived_at", null).in("call_report_id", effectiveCrIds);
     scopedEpIds = (filteredEps as any[] || []).map((e: any) => e.id);
     if (scopedEpIds.length === 0) scopedEpIds = ["__none__"]; // force empty result
   }
@@ -879,7 +879,7 @@ async function toolQueryTeamStats(args: { team_name?: string; period?: string },
 async function toolQueryOverview(_args: Record<string, never>, admin: AdminClient, scope: TeamScope = null) {
   // Build queries with optional team scoping
   let qProjects = admin.from("call_reports").select("id", { count: "exact", head: true }).eq("meeting_type", "call_report").is("archived_at", null);
-  let qEpisodes = admin.from("episodes").select("id", { count: "exact", head: true }).eq("is_current", true);
+  let qEpisodes = admin.from("episodes").select("id", { count: "exact", head: true }).is("archived_at", null).eq("is_current", true);
   let qOlEvals  = admin.from("evaluator_forms").select("id", { count: "exact", head: true }).not("submitted_at", "is", null);
   let qEpEvals: any  = admin.from("episodic_evaluations").select("id", { count: "exact", head: true });
   let qTeams    = admin.from("teams").select("id", { count: "exact", head: true });
@@ -893,7 +893,7 @@ async function toolQueryOverview(_args: Record<string, never>, admin: AdminClien
       qOlEvals  = qOlEvals.in("call_report_id", scope.crIds);
       qContracts = qContracts.in("call_report_id", scope.crIds);
       // Get episode IDs for episodic evals
-      const { data: teamEps } = await admin.from("episodes").select("id").in("call_report_id", scope.crIds);
+      const { data: teamEps } = await admin.from("episodes").select("id").is("archived_at", null).in("call_report_id", scope.crIds);
       const epIds = (teamEps as any[] || []).map((e: any) => e.id);
       if (epIds.length > 0) qEpEvals = qEpEvals.in("episode_id", epIds);
       else qEpEvals = qEpEvals.eq("id", "00000000-0000-0000-0000-000000000000"); // no results
@@ -936,7 +936,7 @@ async function toolQueryOverview(_args: Record<string, never>, admin: AdminClien
     qIdeasMonth = qIdeasMonth.eq("team_id", scope.teamId);
     if (scope.crIds) {
       qOlMonth = qOlMonth.in("call_report_id", scope.crIds);
-      const { data: teamEps } = await admin.from("episodes").select("id").in("call_report_id", scope.crIds);
+      const { data: teamEps } = await admin.from("episodes").select("id").is("archived_at", null).in("call_report_id", scope.crIds);
       const epIds = (teamEps as any[] || []).map((e: any) => e.id);
       if (epIds.length > 0) qEpMonth = qEpMonth.in("episode_id", epIds);
       else qEpMonth = qEpMonth.eq("id", "00000000-0000-0000-0000-000000000000");
@@ -1295,7 +1295,7 @@ async function toolQueryTeamFeedback(
   // Fetch episodes for episodic evaluations
   const { data: episodes } = await admin
     .from("episodes")
-    .select("id, call_report_id, episode_number")
+    .select("id, call_report_id, episode_number").is("archived_at", null)
     .in("call_report_id", reportIds)
     .eq("is_current", true);
 

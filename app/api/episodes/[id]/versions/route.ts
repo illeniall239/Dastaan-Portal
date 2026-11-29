@@ -38,7 +38,7 @@ export async function GET(
     // First, get the episode to find its call_report_id and episode_number
     const { data: episode, error: fetchError } = await supabase
       .from("episodes")
-      .select("call_report_id, story_id, episode_number")
+      .select("call_report_id, story_id, episode_number, archived_at")
       .eq("id", id)
       .single();
 
@@ -56,6 +56,11 @@ export async function GET(
       `)
       .eq("episode_number", episode.episode_number)
       .order("version", { ascending: false });
+
+    // Versions of the same logging only: an archived episode and its replacement are separate episodes
+    query = episode.archived_at
+      ? query.eq("archived_at", episode.archived_at)
+      : query.is("archived_at", null);
 
     if (episode.call_report_id) {
       query = query.eq("call_report_id", episode.call_report_id);

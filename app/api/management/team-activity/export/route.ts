@@ -113,7 +113,7 @@ export async function GET(request: NextRequest) {
         .not("submitted_at", "is", null),
       supabase
         .from("episodes")
-        .select("id, logged_by, created_at, original_submission_date"),
+        .select("id, logged_by, created_at, original_submission_date").is("archived_at", null),
       supabase
         .from("episodic_evaluations")
         .select(`evaluator_id, submitted_at, original_submission_date, episode_id,

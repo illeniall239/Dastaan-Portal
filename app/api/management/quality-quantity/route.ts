@@ -35,7 +35,7 @@ export async function GET() {
           .not("submitted_at", "is", null)
           .not("average_score", "is", null),
         fetchAll<any>((f, t) => admin.from("episodes")
-          .select("id, call_report_id")
+          .select("id, call_report_id").is("archived_at", null)
           .eq("is_current", true)
           .not("call_report_id", "is", null).order("id").range(f, t)),
         admin.from("episodic_evaluations")

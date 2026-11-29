@@ -158,7 +158,7 @@ export async function getProductionMetrics(
     // Query actual episode records to determine which projects have episodes logged
     const episodesQuery = supabase
       .from('episodes')
-      .select('call_report_id')
+      .select('call_report_id').is('archived_at', null)
       .eq('is_current', true)
       .not('call_report_id', 'is', null);
 

@@ -11,7 +11,7 @@ type Admin = ReturnType<typeof createAdminClient>;
 /** Current episodes per project (all pages: there are more than 1000 episodes) */
 async function episodeCounts(admin: Admin) {
   const episodes = await fetchAll<{ call_report_id: string }>((f, t) => admin
-    .from("episodes").select("id, call_report_id").eq("is_current", true)
+    .from("episodes").select("id, call_report_id").is("archived_at", null).eq("is_current", true)
     .not("call_report_id", "is", null).order("id").range(f, t));
   const count: Record<string, number> = {};
   for (const ep of episodes) count[ep.call_report_id] = (count[ep.call_report_id] || 0) + 1;

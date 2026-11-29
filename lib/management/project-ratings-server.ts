@@ -62,7 +62,7 @@ export const getProjectRatings = cache(async (): Promise<ProjectRatingsData> => 
       .select("id, overall_rating, created_by, created_at")
       .eq("meeting_type", "call_report").order("id").range(f, t)),
     fetchAll<any>((f, t) => admin.from("episodes")
-      .select("id, call_report_id, episode_number, initial_assessment, logged_by, created_at")
+      .select("id, call_report_id, episode_number, initial_assessment, logged_by, created_at").is("archived_at", null)
       .not("call_report_id", "is", null).order("id").range(f, t)),
     fetchAll<any>((f, t) => admin.from("call_report_evaluations_with_type")
       .select("call_report_id, revision_id, evaluator_id, evaluation_type, average_score, submitted_at, created_at")

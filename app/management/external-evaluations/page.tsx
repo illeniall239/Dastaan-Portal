@@ -56,7 +56,7 @@ export default async function ManagementExternalEvaluationsPage() {
         genre,
         writer_originator_name
       )
-    `)
+    `).is("archived_at", null)
     .order("created_at", { ascending: false })
     .limit(100);
 

@@ -434,7 +434,7 @@ export async function getAllCallReports() {
         .order("revision_number", { ascending: false }),
       supabase
         .from("episodes")
-        .select("call_report_id, episode_number, initial_assessment, average_initial_assessment, assessment_count, logged_by_user:users!logged_by(name)")
+        .select("call_report_id, episode_number, initial_assessment, average_initial_assessment, assessment_count, logged_by_user:users!logged_by(name)").is("archived_at", null)
         .in("call_report_id", reportIds)
         .order("episode_number", { ascending: true }),
       supabase

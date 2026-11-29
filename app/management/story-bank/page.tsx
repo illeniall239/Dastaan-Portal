@@ -146,7 +146,7 @@ export default async function ManagementStoryBankPage() {
         meeting_type,
         creator:users!created_by(team:teams!team_id(name))
       )
-    `)
+    `).is("archived_at", null)
     .order("created_at", { ascending: false });
 
   if (episodesError) {
