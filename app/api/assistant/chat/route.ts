@@ -10,6 +10,7 @@ import { COMMERCIAL_POSITIONING_OPTIONS, AUDIENCE_FOCUS_OPTIONS } from "@/lib/pr
 import { cleanReply } from "@/lib/assistant/format";
 import { digestBlock, stripOldDigests } from "@/lib/assistant/digest";
 import { fetchAll } from "@/lib/supabase/fetch-all";
+import { countVersions } from "@/lib/evaluations/team-versions";
 import { PKT_TIME_ZONE } from "@/lib/utils/format-date";
 
 export const dynamic = "force-dynamic";
@@ -848,11 +849,15 @@ async function toolQueryTeamStats(args: { team_name?: string; period?: string },
       if (memberIds.length > 0) {
         let q1: any = admin.from("call_reports").select("id", { count: "exact", head: true }).in("created_by", memberIds);
         let q2: any = admin.from("evaluator_forms").select("id", { count: "exact", head: true }).in("evaluator_id", memberIds).not("submitted_at", "is", null);
-        let q3: any = admin.from("episodic_evaluations").select("id", { count: "exact", head: true }).in("evaluator_id", memberIds);
+        // Episode evaluations for a team = episode versions it evaluated (one per team per version)
+        const q3 = fetchAll<any>((f, t) => {
+          let q: any = admin.from("episodic_evaluations").select("episode_id, revision_id").in("evaluator_id", memberIds);
+          if (range) q = q.gte("created_at", range.start.toISOString()).lte("created_at", range.end.toISOString());
+          return q.order("id").range(f, t);
+        }).then((rows) => ({ count: countVersions(rows) }));
         if (range) {
           q1 = q1.gte("created_at",   range.start.toISOString()).lte("created_at",   range.end.toISOString());
           q2 = q2.gte("submitted_at", range.start.toISOString()).lte("submitted_at", range.end.toISOString());
-          q3 = q3.gte("created_at",   range.start.toISOString()).lte("created_at",   range.end.toISOString());
         }
         const [{ count: ic }, { count: ec }, { count: epc }] = await Promise.all([q1, q2, q3]);
         ideasCount = ic ?? 0;

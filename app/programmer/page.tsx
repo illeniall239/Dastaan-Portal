@@ -25,6 +25,8 @@ import { ProductionMetricsCards } from "@/components/dashboard/production-metric
 import { getProductionMetrics } from "@/lib/production-metrics/server";
 import { TeamBadge } from "@/components/shared/team-badge";
 import { fetchAll } from "@/lib/supabase/fetch-all";
+import { getProgrammingTeamMemberIds } from "@/lib/management/programming-team";
+import { countVersions } from "@/lib/evaluations/team-versions";
 
 // Add Next.js caching - revalidate every 5 minutes (300 seconds)
 export const revalidate = 300;
@@ -114,23 +116,6 @@ async function DashboardContent({ userId, userRole, teamId, teamType }: { userId
         }
         return q;
       })(),
-      // Total episode evaluations count — programmer team only (adminClient bypasses RLS)
-      (async () => {
-        if (isRestrictedProgrammer) {
-          return adminClient
-            .from("episodic_evaluations")
-            .select("id", { count: "exact", head: true })
-            .in("evaluator_id", teamMemberIds);
-        }
-        let q = adminClient
-          .from("episodic_evaluations")
-          .select(`id, evaluator:users!evaluator_id!inner(role)`, { count: "exact", head: true })
-          .eq("evaluator.role", "programmer");
-        if (contentDevUserIds.length > 0) {
-          q = q.not("evaluator_id", "in", `(${contentDevUserIds.join(",")})`);
-        }
-        return q;
-      })(),
       // Total episodes across all projects
       adminClient
         .from("consolidated_cms_view")
@@ -152,24 +137,17 @@ async function DashboardContent({ userId, userRole, teamId, teamType }: { userId
         }
         return q;
       })(),
-      // Episodic evaluation status breakdown (submitted vs pending)
+      // The team's evaluated episode versions (head included), as the Evaluated tab lists them
       (async () => {
-        if (isRestrictedProgrammer) {
-          return fetchAll((f, t) => adminClient
-            .from("episodic_evaluations")
-            .select("submitted_at")
-            .in("evaluator_id", teamMemberIds).order("id").range(f, t)).then((data) => ({ data }));
-        }
-        return fetchAll((f, t) => {
-          let q = adminClient
-            .from("episodic_evaluations")
-            .select("submitted_at, evaluator:users!evaluator_id!inner(role)")
-            .eq("evaluator.role", "programmer");
-          if (contentDevUserIds.length > 0) {
-            q = q.not("evaluator_id", "in", `(${contentDevUserIds.join(",")})`);
-          }
-          return q.order("id").range(f, t);
-        }).then((data) => ({ data }));
+        const evaluatorIds = isRestrictedProgrammer ? teamMemberIds : [...(await getProgrammingTeamMemberIds(adminClient))];
+        return fetchAll<any>((f, t) => adminClient
+          .from("episodic_evaluations")
+          .select("episode_id, revision_id, episode:episodes!inner(archived_at)")
+          .in("evaluator_id", evaluatorIds)
+          .not("submitted_at", "is", null)
+          .is("cross_team_share_id", null)
+          .is("episode.archived_at", null)
+          .order("id").range(f, t)).then((data) => ({ data }));
       })(),
     ]),
 
@@ -231,14 +209,12 @@ async function DashboardContent({ userId, userRole, teamId, teamType }: { userId
   const [
     callReportsRes,
     totalOneLinerEvaluationsRes,
-    totalEpisodeEvaluationsRes,
     episodeStatsRes,
     oneLinerBreakdownRes,
     epEvalBreakdownRes,
   ] = statsData;
   const callReportsCount = callReportsRes.count || 0;
   const totalOneLinerEvaluationsCount = totalOneLinerEvaluationsRes.count || 0;
-  const totalEpisodeEvaluationsCount = totalEpisodeEvaluationsRes.count || 0;
 
   // Episode totals
   const episodeData = (episodeStatsRes.data || []) as any[];
@@ -253,9 +229,8 @@ async function DashboardContent({ userId, userRole, teamId, teamType }: { userId
   const uniqueOneLinersUploaded = new Set(oneLinerData.map((e: any) => e.call_report_id)).size;
 
   // Episode evaluation breakdown
-  const epEvalData = (epEvalBreakdownRes.data || []) as any[];
-  const episodesEvaluated = epEvalData.filter((e: any) => e.submitted_at).length;
-  const episodesNotEvaluated = epEvalData.filter((e: any) => !e.submitted_at).length;
+  // One per team per version: a version graded by two teammates counts once
+  const episodesEvaluated = countVersions((epEvalBreakdownRes.data || []) as any[]);
 
   // Process recent call reports
   const processedReports = (recentCallReports.data || []).map((report: any) => {

@@ -3,6 +3,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getProjectRatings } from "@/lib/management/project-ratings-server";
 import { requireApiAuth } from "@/lib/api/auth";
 import { PKT_TIME_ZONE } from "@/lib/utils/format-date";
+import { fetchAll } from "@/lib/supabase/fetch-all";
+import { pickPerVersion } from "@/lib/evaluations/team-versions";
 
 export const dynamic = "force-dynamic";
 
@@ -111,20 +113,30 @@ async function fetchMetricData(
     }
 
     case "episodic_evals": {
-      // Use denormalized team_id on episodic_evaluations — no member query needed
-      const { data } = await admin
-        .from("episodic_evaluations")
-        .select("id, overall_average, decision, remarks, submitted_at, episodes(title, episode_number, call_report:call_reports(working_title)), evaluator:users!evaluator_id(name)")
-        .eq("team_id", teamId)
-        .not("submitted_at", "is", null)
-        .order("submitted_at", { ascending: false })
-        .limit(200);
+      // The team's members (as Team Performance counts them).
+      // One row per episode version (the team's count): the head's evaluation, otherwise the latest.
+      const { data: members } = await admin.from("users").select("id").eq("team_id", teamId);
+      const memberIds = (members || []).map((m: any) => m.id);
+      if (memberIds.length === 0) return emptyResult(episodicEvalCols);
+      const [all, { data: heads }] = await Promise.all([
+        fetchAll<any>((f, t) => admin
+          .from("episodic_evaluations")
+          .select("id, episode_id, revision_id, evaluator_id, overall_average, decision, remarks, submitted_at, episodes!inner(title, episode_number, archived_at, call_report:call_reports(working_title)), revision:episode_revisions(revision_number), evaluator:users!evaluator_id(name)")
+          .in("evaluator_id", memberIds)
+          .not("submitted_at", "is", null)
+          .is("cross_team_share_id", null)
+          .is("episodes.archived_at", null)
+          .order("id").range(f, t)),
+        admin.from("teams").select("team_head_id"),
+      ]);
+      const data = pickPerVersion(all, new Set<string>((heads || []).map((t: any) => t.team_head_id).filter(Boolean)))
+        .sort((a: any, b: any) => (b.submitted_at || "").localeCompare(a.submitted_at || ""));
 
       return {
         columns: episodicEvalCols,
         rows: (data || []).map((r: any) => ({
           project: r.episodes?.call_report?.working_title || "—",
-          episode: r.episodes ? `Ep ${r.episodes.episode_number}` : "—",
+          episode: r.episodes ? `Ep ${r.episodes.episode_number}${r.revision?.revision_number ? ` (Rev ${r.revision.revision_number})` : ""}` : "—",
           evaluator: r.evaluator?.name || "—",
           overall_average: r.overall_average != null ? Number(r.overall_average).toFixed(1) : "—",
           decision: fmtDecision(r.decision),

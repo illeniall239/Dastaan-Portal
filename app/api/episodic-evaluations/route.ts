@@ -7,6 +7,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getProgrammingTeamMemberIds } from "@/lib/management/programming-team";
 import { episodicEvaluationSchema } from "@/lib/validations/episodic-evaluations";
 import { fetchAll } from "@/lib/supabase/fetch-all";
+import { pickPerVersion } from "@/lib/evaluations/team-versions";
 import { revalidatePath } from 'next/cache';
 import { applyRateLimit } from '@/lib/api-middleware';
 import { RateLimitPresets } from '@/lib/rate-limit-redis';
@@ -294,18 +295,8 @@ export async function GET(request: NextRequest) {
     let picked = rows;
     if (evaluatorIds) {
       const { data: teams } = await admin.from("teams").select("team_head_id");
-      const heads = new Set((teams || []).map((t: any) => t.team_head_id).filter(Boolean));
-      const given = (r: any) => r.submitted_at ?? r.created_at;
-      const byVersion = new Map<string, any>();
-      for (const r of rows) {
-        const key = `${r.episode_id}:${r.revision_id ?? ""}`;
-        const cur = byVersion.get(key);
-        const better = !cur
-          || (heads.has(r.evaluator_id) && !heads.has(cur.evaluator_id))
-          || (heads.has(r.evaluator_id) === heads.has(cur.evaluator_id) && given(r) > given(cur));
-        if (better) byVersion.set(key, r);
-      }
-      picked = [...byVersion.values()];
+      const heads = new Set<string>((teams || []).map((t: any) => t.team_head_id).filter(Boolean));
+      picked = pickPerVersion(rows, heads);
     }
 
     const data = picked.map((r: any) => ({

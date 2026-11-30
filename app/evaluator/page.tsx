@@ -25,6 +25,7 @@ import { TeamBadge } from "@/components/shared/team-badge";
 import { SlotDistributionChart, GenreDistributionChart, ContentTypeChart } from "@/components/evaluator/score-distribution-chart";
 import { ScoreTrendChart } from "@/components/evaluator/score-trend-chart";
 import { fetchAll } from "@/lib/supabase/fetch-all";
+import { countTeamVersions } from "@/lib/evaluations/team-versions";
 
 // Add Next.js caching - revalidate every 5 minutes (300 seconds)
 // This significantly improves navigation speed by caching dashboard data
@@ -107,12 +108,17 @@ async function DashboardContent({ userId, userRole, teamId }: { userId: string; 
         evaluator_user_id: userId,
         team_id_filter: hasGlobalAccess ? null : teamId,
       }),
-      // Episode evaluations count — own evals for regular, all for mgmt (adminClient bypasses RLS)
+      // Episode evaluations count — own evals for regular; for mgmt, every team's evaluated episode
+      // versions (one per team per version, so a version two teammates graded counts once)
       (async () => {
         if (hasGlobalAccess) {
-          return adminClient
+          return fetchAll<any>((f, t) => adminClient
             .from("episodic_evaluations")
-            .select("id", { count: "exact", head: true });
+            .select("episode_id, revision_id, evaluator:users!evaluator_id(team_id), episode:episodes!inner(archived_at)")
+            .not("submitted_at", "is", null)
+            .is("cross_team_share_id", null)
+            .is("episode.archived_at", null)
+            .order("id").range(f, t)).then((rows) => ({ count: countTeamVersions(rows.map((r) => ({ ...r, team_id: r.evaluator?.team_id ?? null }))) }));
         }
         return adminClient
           .from("episodic_evaluations")

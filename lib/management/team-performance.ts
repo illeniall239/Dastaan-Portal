@@ -5,6 +5,7 @@ import type { TeamPerformance, TeamType } from "@/types";
 import { cachedQuery, CacheTags } from "@/lib/cache/request-cache";
 import { PKT_TIME_ZONE } from "@/lib/utils/format-date";
 import { fetchAll } from "@/lib/supabase/fetch-all";
+import { countVersions } from "@/lib/evaluations/team-versions";
 
 /**
  * Team Performance Analytics Library
@@ -270,7 +271,9 @@ export async function getAllTeamPerformanceCached(): Promise<TeamPerformanceExte
           .select("id, call_report:call_reports!call_report_id(team_id)").is("archived_at", null).order("id").range(f, t)).then((data) => ({ data })),
         fetchAll((f, t) => supabase
           .from("episodic_evaluations")
-          .select("id, evaluator:users!evaluator_id(team_id)").order("id").range(f, t)).then((data) => ({ data })),
+          .select("episode_id, revision_id, evaluator:users!evaluator_id(team_id), episode:episodes!inner(archived_at)")
+          .not("submitted_at", "is", null).is("cross_team_share_id", null).is("episode.archived_at", null)
+          .order("id").range(f, t)).then((data) => ({ data })),
       ]);
 
       if (error) {
@@ -288,17 +291,17 @@ export async function getAllTeamPerformanceCached(): Promise<TeamPerformanceExte
         if (teamId) epsByTeam[teamId] = (epsByTeam[teamId] || 0) + 1;
       }
 
-      // Count episodic evaluations per team
-      const episodicByTeam: Record<string, number> = {};
+      // Episode versions evaluated per team (one per team per version, not evaluation rows)
+      const versionsByTeam: Record<string, any[]> = {};
       for (const ev of (episodicEvals || []) as any[]) {
         const teamId = ev.evaluator?.team_id;
-        if (teamId) episodicByTeam[teamId] = (episodicByTeam[teamId] || 0) + 1;
+        if (teamId) (versionsByTeam[teamId] ||= []).push(ev);
       }
 
       return (data || []).map((t) => ({
         ...t,
         episodes_received: epsByTeam[t.team_id] || 0,
-        episodic_evaluations: episodicByTeam[t.team_id] || 0,
+        episodic_evaluations: countVersions(versionsByTeam[t.team_id] || []),
       }));
     },
     ['all-team-performance'],

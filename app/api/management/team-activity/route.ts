@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { formatTeamDisplayName, getTeamDisplayLabel } from "@/lib/management/team-display";
 import { requireApiAuth } from "@/lib/api/auth";
 import { fetchAll } from "@/lib/supabase/fetch-all";
+import { countVersions } from "@/lib/evaluations/team-versions";
 
 export const dynamic = "force-dynamic";
 
@@ -50,7 +51,7 @@ export async function GET(request: NextRequest) {
         .select("id, logged_by, created_at, original_submission_date").is("archived_at", null).order("id").range(f, t)).then((data) => ({ data })),
       fetchAll((f, t) => admin
         .from("episodic_evaluations")
-        .select("id, evaluator_id, episode_id, submitted_at, original_submission_date").order("id").range(f, t)).then((data) => ({ data })),
+        .select("id, evaluator_id, episode_id, revision_id, submitted_at, original_submission_date").order("id").range(f, t)).then((data) => ({ data })),
     ]);
 
     const NOW = new Date();
@@ -126,6 +127,7 @@ export async function GET(request: NextRequest) {
     const olByUser: Record<string, number> = {};
     const epsLoggedByUser: Record<string, number> = {};
     const epsEvalByUser: Record<string, number> = {};
+    const epsEvalRowsByUser: Record<string, any[]> = {};
     const pendingEpsEvalsByUser: Record<string, number> = {};
     const lastActivityByUser: Record<string, string> = {};
 
@@ -168,6 +170,7 @@ export async function GET(request: NextRequest) {
       const eeDate = (ee as any).original_submission_date ?? ee.submitted_at;
       if (!ee.evaluator_id || !inPeriod(eeDate)) continue;
       epsEvalByUser[ee.evaluator_id] = (epsEvalByUser[ee.evaluator_id] || 0) + 1;
+      (epsEvalRowsByUser[ee.evaluator_id] ||= []).push(ee);
       updateLast(ee.evaluator_id, eeDate!);
     }
 
@@ -258,7 +261,8 @@ export async function GET(request: NextRequest) {
         evaluations: members.reduce((s, m) => s + m.evaluations, 0),
         one_liners: members.reduce((s, m) => s + m.one_liners, 0),
         episodes_logged: members.reduce((s, m) => s + m.episodes_logged, 0),
-        episodes_evaluated: members.reduce((s, m) => s + m.episodes_evaluated, 0),
+        // Team total: one per episode version (two teammates grading the same version count once)
+        episodes_evaluated: countVersions(members.flatMap((m) => epsEvalRowsByUser[m.user_id] || [])),
         pending_eps_evals: members.reduce((s, m) => s + m.pending_eps_evals, 0),
         online_count: onlineCount,
         last_activity: lastTeamAct,
