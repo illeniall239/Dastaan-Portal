@@ -46,7 +46,8 @@ const CONTENT_DEV_HEAD_EMAIL = "humera.safder@geo.tv";
  * Grouped like the management drill-down: Content Development (Humera's team) and Programming Team members
  * by team, whatever their role; otherwise content heads (evaluation type "evaluator", which includes GCM).
  * Management's own ratings aren't part of it; feedback-only evaluations have no score and don't count.
- * Each person's latest score per item counts.
+ * One-liners: each person's latest score counts. Episodes: one evaluation per team (Content Development,
+ * Programming) per episode — of the newest version the team rated, the head's (Humera / Salman) over a member's.
  *
  * Content Head = per version (original, revision 1, 2, ...), the average of what exists of {the content
  * department's assessment of that version (the Content Team Assessment), the content heads' evaluation of
@@ -76,12 +77,14 @@ export const getProjectRatings = cache(async (): Promise<ProjectRatingsData> => 
       .select("id, episode_id, revision_number, initial_assessment, assessed_by, created_at").order("id").range(f, t)),
     getProgrammingTeamMemberIds(admin),
     admin.from("users").select("id, name, role, team_id"),
-    admin.from("teams").select("id, team_type, team_head:users!teams_team_head_id_fkey(email)"),
+    admin.from("teams").select("id, team_type, team_head:users!teams_team_head_id_fkey(id, email)"),
   ]);
 
-  const contentDevTeamIds = new Set((teams || [])
-    .filter((t: any) => t.team_type === "management" && t.team_head?.email === CONTENT_DEV_HEAD_EMAIL)
-    .map((t: any) => t.id));
+  const contentDevTeams = (teams || []).filter((t: any) => t.team_type === "management" && t.team_head?.email === CONTENT_DEV_HEAD_EMAIL);
+  const contentDevTeamIds = new Set(contentDevTeams.map((t: any) => t.id));
+  // Heads of Content Development and Programming: their evaluation is their team's when both exist
+  const teamHeadIds = new Set([...contentDevTeams, ...(teams || []).filter((t: any) => t.team_type === "programmer")]
+    .map((t: any) => t.team_head?.id).filter(Boolean));
   const roleOf = new Map((users || []).map((u: any) => [u.id, u.role as string]));
   const nameOf = new Map((users || []).map((u: any) => [u.id, (u.name as string) || "Unknown"]));
   const teamOf = new Map((users || []).map((u: any) => [u.id, (u.team_id as string | null) ?? null]));
@@ -196,8 +199,21 @@ export const getProjectRatings = cache(async (): Promise<ProjectRatingsData> => 
     g.evaluated ||= evaluated;
     groups.set(key, g);
   };
+  // One evaluation per team per episode: the team's evaluation of the newest version it rated, the head's
+  // when both the head and a member rated that version, otherwise the latest one
+  const revisionNumberOf = new Map(epRevisions.map((v: any) => [v.id, v.revision_number as number]));
+  const rankOf = (e: any) => [revisionNumberOf.get(e.revision_id) ?? 0, teamHeadIds.has(e.evaluator_id) ? 1 : 0, e.submitted_at || e.created_at];
+  const outranks = (a: any[], b: any[]) => (a[0] !== b[0] ? a[0] > b[0] : a[1] !== b[1] ? a[1] > b[1] : a[2] > b[2]);
+  const teamEvaluation = new Map<string, any>();
+  for (const e of epEvals) {
+    const group = groupOf(e);
+    if (group !== "programming" && group !== "contentDev") continue;
+    const key = `${e.episode_id}:${group}`;
+    const prev = teamEvaluation.get(key);
+    if (!prev || outranks(rankOf(e), rankOf(prev))) teamEvaluation.set(key, e);
+  }
   const perEpisode = new Map<string, { prog: number[]; dev: number[] }>();
-  for (const e of latestOf(epEvals, (e) => e.episode_id)) {
+  for (const e of teamEvaluation.values()) {
     const info = episodeInfo.get(e.episode_id);
     const group = groupOf(e);
     if (info && (group === "programming" || group === "contentDev")) {

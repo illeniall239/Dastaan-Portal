@@ -53,3 +53,6 @@ next-env.d.ts
 # Claude/AI tooling
 .agents/
 skills-lock.json
+
+# Feedback emails (production content, never commit)
+email-feedback/
