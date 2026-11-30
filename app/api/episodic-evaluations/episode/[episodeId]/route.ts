@@ -172,7 +172,11 @@ export async function GET(
     }
 
     // For programmers, pick the programming team's evaluation (anyone on the team, head included)
-    const { data: evaluations, error } = await evalQuery.limit(10);
+    const { data: found, error } = await evalQuery.limit(10);
+    // One evaluation per team per version: when a member and the team head both evaluated it, the head's
+    const { data: headTeams } = await createAdminClient().from("teams").select("team_head_id");
+    const heads = new Set((headTeams || []).map((t: any) => t.team_head_id));
+    const evaluations = [...(found || [])].sort((a: any, b: any) => Number(heads.has(b.evaluator_id)) - Number(heads.has(a.evaluator_id)));
     const programmingIds = userData.role === "programmer" && !isManagementTeam
       ? await getProgrammingTeamMemberIds(createAdminClient())
       : new Set<string>();

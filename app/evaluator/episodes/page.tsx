@@ -33,6 +33,8 @@ import { BackButton } from "@/components/ui/back-button";
 import { formatDate } from "@/lib/utils/format-date";
 import { RevisionEvaluateList } from "@/components/episodes/revision-evaluate-list";
 import { EpisodeRevisions } from "@/components/episodes/episode-revisions";
+import { EvaluatedList } from "@/components/episodes/evaluated-list";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import Link from "next/link";
 
 
@@ -59,6 +61,7 @@ export default function EvaluatorEpisodesPage() {
   const supabase = createClient();
 
   // Episodes list state
+  const [view, setView] = useState("scripts");
   const [episodes, setEpisodes] = useState<EpisodeWithDetails[]>([]);
   const [evaluationStatus, setEvaluationStatus] = useState<EvaluationStatus>({});
   const [loading, setLoading] = useState(true);
@@ -354,6 +357,16 @@ export default function EvaluatorEpisodesPage() {
         </div>
       </div>
 
+      <Tabs value={view} onValueChange={setView} className="mb-4">
+        <TabsList>
+          <TabsTrigger value="scripts">Scripts</TabsTrigger>
+          <TabsTrigger value="evaluated">Evaluated</TabsTrigger>
+        </TabsList>
+      </Tabs>
+
+      {view === "evaluated" ? (
+        <EvaluatedList basePath="/evaluator/episodes" />
+      ) : (
       <div className="space-y-6">
           {/* Search */}
           <div className="relative max-w-md">
@@ -647,6 +660,7 @@ export default function EvaluatorEpisodesPage() {
             </div>
           )}
       </div>
+      )}
     </div>
   );
 }

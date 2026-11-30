@@ -6,8 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getProgrammingTeamMemberIds } from "@/lib/management/programming-team";
 import { episodicEvaluationSchema } from "@/lib/validations/episodic-evaluations";
-import { episodicEvaluationsQuerySchema } from "@/lib/validations/query-params";
-import { parsePaginationParams, applyPagination, createPaginatedResponse } from "@/lib/utils/pagination";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 import { revalidatePath } from 'next/cache';
 import { applyRateLimit } from '@/lib/api-middleware';
 import { RateLimitPresets } from '@/lib/rate-limit-redis';
@@ -231,172 +230,91 @@ export async function POST(request: Request) {
 
 /**
  * GET /api/episodic-evaluations
- * List episodic evaluations for current evaluator
- *
- * Query parameters:
- * - page: Page number (default: 1)
- * - limit: Items per page (default: 20, max: 100)
- * - sortBy: Field to sort by (default: submitted_at)
- * - sortOrder: asc or desc (default: desc)
- * - episode_id: Filter by episode
+ * Every episode version the viewer's team has evaluated (the Evaluated tab on Scripts & Episodes).
+ * One evaluation per version: when a team member and the team head both evaluated it, the head's.
+ *  - Content Development (a programmer on a management-type team): the team's evaluations
+ *  - Programming: the programming team's, head included
+ *  - content_creator / content_manager: their content head's
+ *  - evaluator / gcm: their own
+ *  - admin: everyone's (not collapsed per team)
+ * can_edit mirrors PATCH /api/episodic-evaluations/[id]: the evaluator, an admin, or a programmer
+ * (whose list is their own team's).
  */
 export async function GET(request: NextRequest) {
   try {
     const supabase = await createClient();
-
-  // Check authentication
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
 
     const rate = await applyRateLimit(request, RateLimitPresets.relaxed, user.id);
     if (!rate.success) return rate.response!;
 
-  // Check user role (use admin client to bypass RLS on users table)
-  const adminClient2 = createAdminClient();
-  const { data: userData, error: userQueryError } = await adminClient2
-    .from("users")
-    .select("role, team_id")
-    .eq("id", user.id)
-    .single();
-
-  if (userQueryError) {
-    logger.error("User role query failed", { error: userQueryError, userId: user.id, context: "GET /api/episodic-evaluations" });
-    return NextResponse.json(
-      { error: "Failed to verify user permissions", details: userQueryError.message },
-      { status: 500 }
-    );
-  }
-
-  if (!userData || !["evaluator", "programmer", "content_manager", "gcm", "admin"].includes(userData.role)) {
-    return NextResponse.json(
-      { error: "Forbidden - Insufficient permissions" },
-      { status: 403 }
-    );
-  }
-
-  // Determine if programmer is on a management team (use admin client to bypass RLS on teams)
-  let isRestrictedProgrammer = false;
-  if (userData.role === "programmer" && userData.team_id) {
-    const adminClientForCheck = createAdminClient();
-    const { data: team } = await adminClientForCheck
-      .from("teams")
-      .select("team_type")
-      .eq("id", userData.team_id)
-      .single();
-    isRestrictedProgrammer = team?.team_type === "management";
-  }
-
-    // Parse pagination parameters
-    const paginationParams = parsePaginationParams(request);
-
-    // Parse and validate filter parameters
-    const { searchParams } = request.nextUrl;
-    const rawFilters = {
-      episode_id: searchParams.get("episode_id") || undefined,
-    };
-
-    // Validate query parameters
-    const validation = episodicEvaluationsQuerySchema.safeParse(rawFilters);
-    if (!validation.success) {
-      return NextResponse.json(
-        { error: "Invalid query parameters", details: validation.error.format() },
-        { status: 400 }
-      );
+    const admin = createAdminClient();
+    const { data: me } = await admin.from("users").select("role, team_id").eq("id", user.id).single();
+    if (!me || !["evaluator", "programmer", "content_manager", "content_creator", "gcm", "admin"].includes(me.role)) {
+      return NextResponse.json({ error: "Forbidden - Insufficient permissions" }, { status: 403 });
     }
+    const { data: myTeam } = me.team_id
+      ? await admin.from("teams").select("team_type, team_head_id").eq("id", me.team_id).single()
+      : { data: null };
 
-    const episodeId = validation.data.episode_id;
+    let evaluatorIds: string[] | null = null; // null = everyone (admin)
+    if (me.role === "programmer" && myTeam?.team_type === "management") {
+      const { data: mates } = await admin.from("users").select("id").eq("team_id", me.team_id);
+      evaluatorIds = (mates || []).map((u: any) => u.id);
+    } else if (me.role === "programmer") {
+      evaluatorIds = [...(await getProgrammingTeamMemberIds(admin))];
+    } else if (me.role === "content_creator" || me.role === "content_manager") {
+      evaluatorIds = myTeam?.team_head_id ? [myTeam.team_head_id] : [];
+    } else if (me.role !== "admin") {
+      evaluatorIds = [user.id];
+    }
+    if (evaluatorIds && evaluatorIds.length === 0) return NextResponse.json({ data: [] });
 
-    // Build query
-    let query = supabase
-      .from("episodic_evaluations")
-      .select(`
-        *,
-        evaluator:users!evaluator_id(name, email),
-        episode:episodes(
-          *,
-          call_report:call_reports(working_title, writer_name, call_report_writers(writer:writers(name), display_order)),
-          story:stories(title, status)
-        )
-      `, { count: "exact" });
-
-    // For evaluators, only show their own evaluations
-    // For restricted programmers (management-team), show only their team's evaluations
-    // For regular programmers, show all programmer-role evaluations
-    // For content_manager and admin, show all
-    if (userData.role === "evaluator") {
-      query = query.eq("evaluator_id", user.id);
-    } else if (userData.role === "programmer" && isRestrictedProgrammer && userData.team_id) {
-      // Fetch team member IDs then filter
-      const { data: teamMembers } = await supabase
-        .from("users")
-        .select("id")
-        .eq("team_id", userData.team_id);
-      const teamMemberIds = (teamMembers || []).map((u: any) => u.id);
-      if (teamMemberIds.length > 0) {
-        query = query.in("evaluator_id", teamMemberIds);
-      } else {
-        query = query.eq("evaluator_id", user.id);
-      }
-    } else if (userData.role === "programmer") {
-      // Regular programmer: show all programmer evals excluding content dev team members
-      const { data: mgmtTeams } = await adminClient2.from("teams").select("id").eq("team_type", "management");
-      let cdUserIds: string[] = [];
-      if (mgmtTeams && mgmtTeams.length > 0) {
-        const { data: cdUsers } = await adminClient2.from("users").select("id").in("team_id", mgmtTeams.map((t: any) => t.id));
-        cdUserIds = (cdUsers || []).map((u: any) => u.id);
-      }
-      query = supabase
+    const rows = await fetchAll<any>((from, to) => {
+      let q = admin
         .from("episodic_evaluations")
         .select(`
-          *,
-          evaluator:users!evaluator_id!inner(name, email, role),
-          episode:episodes(
-            *,
-            call_report:call_reports(working_title, writer_name, call_report_writers(writer:writers(name), display_order)),
-            story:stories(title, status)
-          )
-        `, { count: "exact" })
-        .eq("evaluator.role", "programmer");
-      if (cdUserIds.length > 0) {
-        query = query.not("evaluator_id", "in", `(${cdUserIds.join(",")})`);
+          id, episode_id, revision_id, evaluator_id, overall_average, decision,
+          original_submission_date, submitted_at, created_at,
+          evaluator:users!evaluator_id(name),
+          revision:episode_revisions(revision_number),
+          episode:episodes!inner(episode_number, call_report_id, story_id, archived_at,
+            call_report:call_reports(working_title, writer_name), story:stories(title))
+        `)
+        .is("cross_team_share_id", null)
+        .is("episode.archived_at", null);
+      if (evaluatorIds) q = q.in("evaluator_id", evaluatorIds);
+      return q.order("id").range(from, to);
+    });
+
+    // One per version for a team: the head's, otherwise the latest
+    let picked = rows;
+    if (evaluatorIds) {
+      const { data: teams } = await admin.from("teams").select("team_head_id");
+      const heads = new Set((teams || []).map((t: any) => t.team_head_id).filter(Boolean));
+      const given = (r: any) => r.submitted_at ?? r.created_at;
+      const byVersion = new Map<string, any>();
+      for (const r of rows) {
+        const key = `${r.episode_id}:${r.revision_id ?? ""}`;
+        const cur = byVersion.get(key);
+        const better = !cur
+          || (heads.has(r.evaluator_id) && !heads.has(cur.evaluator_id))
+          || (heads.has(r.evaluator_id) === heads.has(cur.evaluator_id) && given(r) > given(cur));
+        if (better) byVersion.set(key, r);
       }
+      picked = [...byVersion.values()];
     }
 
-    // Apply filters
-    if (episodeId) {
-      query = query.eq("episode_id", episodeId);
-    }
-
-    // Apply pagination and sorting
-    query = applyPagination(query, paginationParams);
-
-    const { data: evaluations, error, count } = await query;
-
-    if (error) {
-      logger.error("Error fetching episodic evaluations", { error, context: "GET /api/episodic-evaluations" });
-      return NextResponse.json(
-        { error: "Failed to fetch episodic evaluations" },
-        { status: 500 }
-      );
-    }
-
-    // Create standardized paginated response
-    const response = createPaginatedResponse(
-      evaluations || [],
-      paginationParams.page,
-      paginationParams.limit,
-      count || 0
-    );
-
-    return NextResponse.json(response);
-
+    const data = picked.map((r: any) => ({
+      ...r,
+      can_edit: r.evaluator_id === user.id || me.role === "admin" || me.role === "programmer",
+    }));
+    return NextResponse.json({ data });
   } catch (error) {
-    logger.error(`Unexpected error: ${error instanceof Error ? error.message : String(error)}`);
-    return NextResponse.json(
-      { error: "An unexpected error occurred" },
-      { status: 500 }
-    );
+    logger.error(`Unexpected error in GET /api/episodic-evaluations: ${error instanceof Error ? error.message : String(error)}`);
+    return NextResponse.json({ error: "An unexpected error occurred" }, { status: 500 });
   }
 }

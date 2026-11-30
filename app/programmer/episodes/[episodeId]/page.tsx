@@ -25,6 +25,8 @@ export default function ProgrammerEpisodicEvaluationPage({ params }: EpisodePage
     const router = useRouter();
     const searchParams = useSearchParams();
     const revisionId = searchParams.get("revision_id") || undefined;
+    // ?edit=1 (from the Evaluated tab) opens the existing evaluation straight in edit mode
+    const startEditing = searchParams.get("edit") === "1";
     const supabase = createClient();
 
     const [episodeId, setEpisodeId] = useState<string | null>(null);
@@ -95,6 +97,7 @@ export default function ProgrammerEpisodicEvaluationPage({ params }: EpisodePage
                 console.error("Error checking evaluation status:", evalData.error);
             } else {
                 setExistingEvaluation(evalData.evaluation || null);
+                if (evalData.evaluation && startEditing) setIsEditing(true);
             }
         } catch (error: any) {
             console.error("Error fetching data:", error);
@@ -103,7 +106,7 @@ export default function ProgrammerEpisodicEvaluationPage({ params }: EpisodePage
         } finally {
             setLoading(false);
         }
-    }, [episodeId, revisionId, router]);
+    }, [episodeId, revisionId, startEditing, router]);
 
     useEffect(() => {
         if (episodeId) {
