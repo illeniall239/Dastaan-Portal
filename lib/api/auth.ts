@@ -9,6 +9,7 @@ interface AuthenticatedUser {
   role: string;
   position?: string;
   department?: string;
+  team_id?: string | null;
 }
 
 type AuthSuccess = { success: true; user: AuthenticatedUser };

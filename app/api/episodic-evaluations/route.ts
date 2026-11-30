@@ -32,8 +32,9 @@ export async function POST(request: Request) {
     if (!rate.success) return rate.response!;
 
   // Check user role and evaluation access (use admin client to bypass RLS
-  // on users table — the user is already authenticated above)
-  const adminClient = createAdminClient();
+  // on users table — the user is already authenticated above). Sees held-for-review evaluations too,
+  // so the one-evaluation-per-team check counts them.
+  const adminClient = createAdminClient("all");
   const { data: userData, error: userQueryError } = await adminClient
     .from("users")
     .select("role, can_evaluate")
@@ -274,8 +275,10 @@ export async function GET(request: NextRequest) {
     }
     if (evaluatorIds && evaluatorIds.length === 0) return NextResponse.json({ data: [] });
 
+    // The viewer's own team's evaluations held for review are listed too
+    const evals = createAdminClient(me);
     const rows = await fetchAll<any>((from, to) => {
-      let q = admin
+      let q = evals
         .from("episodic_evaluations")
         .select(`
           id, episode_id, revision_id, evaluator_id, overall_average, decision,

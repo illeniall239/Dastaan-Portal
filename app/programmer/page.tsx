@@ -67,7 +67,8 @@ export default async function ProgrammerDashboard() {
 // Combined Dashboard Content - Fetches all data in parallel
 async function DashboardContent({ userId, userRole, teamId, teamType }: { userId: string; userRole: string; teamId: string | null; teamType: string | null }) {
   const supabase = await createClient();
-  const adminClient = createAdminClient();
+  // The viewer's own team's evaluations held for review count on their dashboard
+  const adminClient = createAdminClient({ role: userRole, team_id: teamId });
 
   // Content Development (programmers on a management-type team) see every project, like the Programming Team;
   // only the evaluation cards stay their own team's (Programming's evaluations are listed separately)

@@ -21,7 +21,8 @@ export async function GET(request: NextRequest) {
     if (!rateLimitResult.success) {
       return rateLimitResult.response;
     }
-    const adminClient = createAdminClient();
+    // The viewer's own team's evaluations held for review are listed too
+    const adminClient = createAdminClient(user);
 
     const { searchParams } = request.nextUrl;
     const filterCallReportId = searchParams.get("call_report_id") || null;

@@ -177,8 +177,8 @@ export async function DELETE(
   }
 
   try {
-    // Use admin client to bypass RLS — permissions are checked in code below
-    const adminClient = createAdminClient();
+    // Use admin client to bypass RLS — permissions are checked in code below (held-for-review rows included)
+    const adminClient = createAdminClient("all");
 
     // Check if programmer is on a content dev (management-type) team
     let contentDevTeamMemberIds: string[] | null = null;
@@ -317,7 +317,8 @@ export async function PATCH(
   }
 
   try {
-    const adminClient = createAdminClient();
+    // Permissions are checked in code below (held-for-review rows included)
+    const adminClient = createAdminClient("all");
 
     // Check if programmer is on a content dev (management-type) team
     let contentDevMemberIds: string[] | null = null;
