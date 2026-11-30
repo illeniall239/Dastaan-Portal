@@ -22,10 +22,10 @@ export function RatingBars({ ideas, teams }: RatingBarsProps) {
   }, [ideas, selectedTeam]);
 
   const data = useMemo(() => {
-    const high = filteredIdeas.filter(i => i.overall_rating !== null && i.overall_rating >= 8).length;
-    const medium = filteredIdeas.filter(i => i.overall_rating !== null && i.overall_rating >= 5 && i.overall_rating < 8).length;
-    const low = filteredIdeas.filter(i => i.overall_rating !== null && i.overall_rating < 5).length;
-    const unrated = filteredIdeas.filter(i => i.overall_rating === null).length;
+    const high = filteredIdeas.filter(i => i.chart_rating !== null && i.chart_rating >= 8).length;
+    const medium = filteredIdeas.filter(i => i.chart_rating !== null && i.chart_rating >= 5 && i.chart_rating < 8).length;
+    const low = filteredIdeas.filter(i => i.chart_rating !== null && i.chart_rating < 5).length;
+    const unrated = filteredIdeas.filter(i => i.chart_rating === null).length;
 
     return [
       { name: "High", label: "8-10", value: high, color: "#22c55e" },
@@ -43,16 +43,16 @@ export function RatingBars({ ideas, teams }: RatingBarsProps) {
     let ratingIdeas: ActiveIdeaDetail[];
     switch (ratingCategory) {
       case "High":
-        ratingIdeas = filteredIdeas.filter(i => i.overall_rating !== null && i.overall_rating >= 8);
+        ratingIdeas = filteredIdeas.filter(i => i.chart_rating !== null && i.chart_rating >= 8);
         break;
       case "Medium":
-        ratingIdeas = filteredIdeas.filter(i => i.overall_rating !== null && i.overall_rating >= 5 && i.overall_rating < 8);
+        ratingIdeas = filteredIdeas.filter(i => i.chart_rating !== null && i.chart_rating >= 5 && i.chart_rating < 8);
         break;
       case "Low":
-        ratingIdeas = filteredIdeas.filter(i => i.overall_rating !== null && i.overall_rating < 5);
+        ratingIdeas = filteredIdeas.filter(i => i.chart_rating !== null && i.chart_rating < 5);
         break;
       case "Unrated":
-        ratingIdeas = filteredIdeas.filter(i => i.overall_rating === null);
+        ratingIdeas = filteredIdeas.filter(i => i.chart_rating === null);
         break;
       default:
         ratingIdeas = [];
@@ -65,6 +65,11 @@ export function RatingBars({ ideas, teams }: RatingBarsProps) {
       data: ratingIdeas,
       columns: [
         { key: "working_title", label: "Title" },
+        ...(teams ? [{
+          key: "team_id",
+          label: "Team",
+          format: (value: string | null) => teams.find((t) => t.id === value)?.name || "N/A"
+        }] : []),
         {
           key: "genre",
           label: "Genre",
@@ -85,7 +90,7 @@ export function RatingBars({ ideas, teams }: RatingBarsProps) {
           }
         },
         {
-          key: "overall_rating",
+          key: "chart_rating",
           label: "Rating",
           format: (value: number | null) => value !== null ? value.toFixed(1) : "Unrated"
         },

@@ -41,7 +41,7 @@ export function IdeasByGenreChart({ data }: IdeasByGenreChartProps) {
         type: "table",
         data: details.map(d => ({
           ...d,
-          display_rating: d.average_initial_assessment ?? d.overall_rating
+          display_rating: d.chart_rating
         })),
         columns: [
           { key: "call_report_id", label: "One-Liner ID" },

@@ -124,7 +124,7 @@ export function TimelineChart({ ideas }: TimelineChartProps) {
           format: (value: string) => value?.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()) || 'N/A'
         },
         {
-          key: "overall_rating",
+          key: "chart_rating",
           label: "Score",
           format: (value: number) => value !== null && value !== undefined ? value.toFixed(1) : 'N/A'
         }

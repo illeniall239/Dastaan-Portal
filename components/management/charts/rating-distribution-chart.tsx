@@ -12,8 +12,8 @@ interface RatingDistributionChartProps {
 }
 
 export function RatingDistributionChart({ ideas }: RatingDistributionChartProps) {
-  // Use average_initial_assessment with fallback to overall_rating
-  const getR = (i: ActiveIdeaDetail) => i.average_initial_assessment ?? i.overall_rating;
+  // Average of the one-liner and episodes ratings
+  const getR = (i: ActiveIdeaDetail) => i.chart_rating;
 
   const distributionData = useMemo(() => {
     const high = ideas.filter(i => { const r = getR(i); return r !== null && r >= 8; }).length;
@@ -56,9 +56,9 @@ export function RatingDistributionChart({ ideas }: RatingDistributionChartProps)
 
   // Calculate average rating
   const avgRating = useMemo(() => {
-    const ratedIdeas = ideas.filter(i => (i.average_initial_assessment ?? i.overall_rating) !== null);
+    const ratedIdeas = ideas.filter(i => i.chart_rating !== null);
     if (ratedIdeas.length === 0) return null;
-    const sum = ratedIdeas.reduce((acc, i) => acc + ((i.average_initial_assessment ?? i.overall_rating) || 0), 0);
+    const sum = ratedIdeas.reduce((acc, i) => acc + (i.chart_rating || 0), 0);
     return (sum / ratedIdeas.length).toFixed(1);
   }, [ideas]);
 

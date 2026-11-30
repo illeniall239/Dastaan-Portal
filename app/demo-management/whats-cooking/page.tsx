@@ -101,6 +101,7 @@ function generateDummyActiveIdeas() {
       logline: `A compelling story about ${themes[Math.floor(Math.random() * themes.length)].toLowerCase()}`,
       created_at: new Date(Date.now() - Math.floor(Math.random() * 60) * 24 * 60 * 60 * 1000).toISOString(),
       overall_rating: Math.random() > 0.2 ? parseFloat((Math.random() * 10).toFixed(1)) : null,
+      chart_rating: Math.random() > 0.2 ? parseFloat((Math.random() * 10).toFixed(1)) : null,
       content_type: ['Original', 'Adaptation', 'Format'][Math.floor(Math.random() * 3)],
       average_score: Math.random() > 0.2 ? parseFloat((Math.random() * 10).toFixed(2)) : null,
       evaluation_deadline: new Date(Date.now() + Math.floor(Math.random() * 30) * 24 * 60 * 60 * 1000).toISOString(),

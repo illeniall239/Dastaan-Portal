@@ -36,9 +36,9 @@ export function TimeSlotAllocationChart({ ideas }: TimeSlotAllocationChartProps)
     });
 
     return Object.entries(slotGroups).map(([slot, ideasInSlot]) => {
-      const ratingsWithValues = ideasInSlot.filter(i => i.overall_rating !== null);
+      const ratingsWithValues = ideasInSlot.filter(i => i.chart_rating !== null);
       const avgRating = ratingsWithValues.length > 0
-        ? ratingsWithValues.reduce((sum, i) => sum + (i.overall_rating || 0), 0) / ratingsWithValues.length
+        ? ratingsWithValues.reduce((sum, i) => sum + (i.chart_rating || 0), 0) / ratingsWithValues.length
         : 0;
 
       return {

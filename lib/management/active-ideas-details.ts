@@ -25,6 +25,8 @@ export interface ActiveIdeaDetail {
   created_at: string;
   /** The project's rating (one-liner): the overall rating, as on the Team Overview cards */
   overall_rating: number | null;
+  /** Charts only: the average of the one-liner rating and the episodes rating (whichever exist) */
+  chart_rating: number | null;
   /** Not used any more: overall_rating already counts the Content Team Assessment */
   average_initial_assessment?: number | null;
   assessment_count?: number;
@@ -192,10 +194,13 @@ export async function getActiveIdeasByGenre(
 
       const desc = descMap.get(report.id);
       const rating = overall.get(report.id)?.oneLiner?.score ?? null;
+      const parts = [rating, overall.get(report.id)?.episodes?.score ?? null].filter((x): x is number => x != null);
+      const chartRating = parts.length ? parts.reduce((a, b) => a + b, 0) / parts.length : null;
 
       return {
         ...report,
         overall_rating: rating,
+        chart_rating: chartRating,
         average_initial_assessment: null,
         average_score: rating,
         days_active: daysActive,
