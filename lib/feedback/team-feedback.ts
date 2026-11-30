@@ -1,4 +1,5 @@
 import { createAdminClient } from "@/lib/supabase/admin";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 const ONELINER_CRITERIA = [
   { label: "Conflict of Content",  scoreKey: "conflict_of_content_score",   commentKey: "conflict_of_content_comment" },
@@ -87,33 +88,37 @@ export async function getTeamFeedbackStories(teamId: string | null) {
     .not("submitted_at", "is", null);
 
   // Episodes for these call reports
-  const { data: episodes } = await admin
+  const episodes = await fetchAll<any>((f, t) => admin
     .from("episodes")
     .select("id, call_report_id, episode_number").is("archived_at", null)
     .in("call_report_id", reportIds)
     .eq("is_current", true)
-    .order("episode_number", { ascending: true });
+    .order("episode_number", { ascending: true }).order("id").range(f, t));
 
   const episodeIds = (episodes || []).map((e: any) => e.id);
 
-  const { data: episodicEvals } = episodeIds.length
-    ? await admin
-        .from("episodic_evaluations")
-        .select(`
-          id, episode_id, evaluator_id, overall_average,
-          conflict_of_content_score, characterization_score, story_progression_score,
-          main_event_score, small_event_score, dragness_score,
-          freezes_score, whats_next_element_score, overall_assessment_score,
-          conflict_of_content_comment, characterization_comment, story_progression_comment,
-          main_event_comment, small_event_comment, dragness_comment,
-          freezes_comment, whats_next_element_comment, overall_assessment_comment,
-          decision, decision_notes, submitted_at,
-          no_of_pages, no_of_scenes, freeze_ending_scene,
-          scenes_remarks, characterization_remarks,
-          evaluator:users!evaluator_id(id, name, role)
-        `)
-        .in("episode_id", episodeIds)
-    : { data: [] };
+  // A long id list overflows the request URL; above 200 read every evaluation (paged) and keep these episodes
+  const episodeIdSet = new Set(episodeIds);
+  const episodicEvals = episodeIds.length
+    ? (await fetchAll<any>((f, t) => {
+        const q = admin
+          .from("episodic_evaluations")
+          .select(`
+            id, episode_id, evaluator_id, overall_average,
+            conflict_of_content_score, characterization_score, story_progression_score,
+            main_event_score, small_event_score, dragness_score,
+            freezes_score, whats_next_element_score, overall_assessment_score,
+            conflict_of_content_comment, characterization_comment, story_progression_comment,
+            main_event_comment, small_event_comment, dragness_comment,
+            freezes_comment, whats_next_element_comment, overall_assessment_comment,
+            decision, decision_notes, submitted_at,
+            no_of_pages, no_of_scenes, freeze_ending_scene,
+            scenes_remarks, characterization_remarks,
+            evaluator:users!evaluator_id(id, name, role)
+          `);
+        return (episodeIds.length <= 200 ? q.in("episode_id", episodeIds) : q).order("id").range(f, t);
+      })).filter((e) => episodeIdSet.has(e.episode_id))
+    : [];
 
   const formsByReport = new Map<string, any[]>();
   for (const f of (forms as any[]) || []) {

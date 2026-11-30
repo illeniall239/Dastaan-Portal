@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { formatTeamDisplayName, getTeamDisplayLabel } from "@/lib/management/team-display";
 import { requireApiAuth } from "@/lib/api/auth";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 export const dynamic = "force-dynamic";
 
@@ -40,16 +41,16 @@ export async function GET(request: NextRequest) {
       admin
         .from("detailed_one_liners")
         .select("id, created_by, created_at"),
-      admin
+      fetchAll((f, t) => admin
         .from("user_sessions")
         .select("user_id, login_at, last_seen_at, logout_at, active_minutes")
-        .order("login_at", { ascending: false }),
-      admin
+        .order("login_at", { ascending: false }).order("id").range(f, t)).then((data) => ({ data })),
+      fetchAll((f, t) => admin
         .from("episodes")
-        .select("id, logged_by, created_at, original_submission_date").is("archived_at", null),
-      admin
+        .select("id, logged_by, created_at, original_submission_date").is("archived_at", null).order("id").range(f, t)).then((data) => ({ data })),
+      fetchAll((f, t) => admin
         .from("episodic_evaluations")
-        .select("id, evaluator_id, episode_id, submitted_at, original_submission_date"),
+        .select("id, evaluator_id, episode_id, submitted_at, original_submission_date").order("id").range(f, t)).then((data) => ({ data })),
     ]);
 
     const NOW = new Date();

@@ -1,5 +1,6 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { handleError } from "@/lib/errors";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 /**
  * Episodes & Episodic Evaluations Analytics for Management Dashboard
@@ -63,14 +64,14 @@ export async function getEpisodeOverview(): Promise<EpisodeOverview> {
 
   try {
     // Get all episodes
-    const { data: episodes } = await supabase
+    const episodes = await fetchAll<any>((f, t) => supabase
       .from("episodes")
-      .select("id, call_report_id, story_id, no_of_pages, no_of_scenes").is("archived_at", null);
+      .select("id, call_report_id, story_id, no_of_pages, no_of_scenes").is("archived_at", null).order("id").range(f, t));
 
     // Get evaluated episodes
-    const { data: evaluations } = await supabase
+    const evaluations = await fetchAll<any>((f, t) => supabase
       .from("episodic_evaluations")
-      .select("episode_id");
+      .select("episode_id").order("id").range(f, t));
 
     const totalEpisodes = episodes?.length || 0;
     const callReportEpisodes = episodes?.filter(e => e.call_report_id)?.length || 0;
@@ -119,7 +120,7 @@ export async function getEpisodicEvaluationOverview(): Promise<EpisodicEvaluatio
   const supabase = createAdminClient();
 
   try {
-    const { data: evaluations } = await supabase
+    const evaluations = await fetchAll<any>((f, t) => supabase
       .from("episodic_evaluations")
       .select(`
         overall_average,
@@ -129,14 +130,14 @@ export async function getEpisodicEvaluationOverview(): Promise<EpisodicEvaluatio
         story_progression_score,
         freezes_score,
         whats_next_element_score
-      `);
+      `).order("id").range(f, t));
 
-    const { data: episodes } = await supabase
+    const { count: totalEpisodeCount } = await supabase
       .from("episodes")
-      .select("id").is("archived_at", null);
+      .select("id", { count: "exact", head: true }).is("archived_at", null);
 
     const totalEvaluations = evaluations?.length || 0;
-    const totalEpisodes = episodes?.length || 0;
+    const totalEpisodes = totalEpisodeCount || 0;
 
     // Calculate averages
     const avgOverallScore = evaluations && evaluations.length > 0
@@ -215,11 +216,11 @@ export async function getEpisodeProductionTrends(days: number = 90): Promise<Epi
   const supabase = createAdminClient();
 
   try {
-    const { data: episodes } = await supabase
+    const episodes = await fetchAll<any>((f, t) => supabase
       .from("episodes")
       .select("created_at, call_report_id, story_id").is("archived_at", null)
       .gte("created_at", new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString())
-      .order("created_at", { ascending: true });
+      .order("created_at", { ascending: true }).order("id").range(f, t));
 
     if (!episodes || episodes.length === 0) {
       return [];
@@ -271,9 +272,9 @@ export async function getQualityDistribution(): Promise<QualityDistribution> {
   const supabase = createAdminClient();
 
   try {
-    const { data: episodes } = await supabase
+    const episodes = await fetchAll<any>((f, t) => supabase
       .from("episodes")
-      .select("no_of_pages, no_of_scenes").is("archived_at", null);
+      .select("no_of_pages, no_of_scenes").is("archived_at", null).order("id").range(f, t));
 
     if (!episodes || episodes.length === 0) {
       return {

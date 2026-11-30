@@ -22,6 +22,7 @@ import {
   internalError,
 } from "@/lib/api/errors";
 import { mustEvaluateOnUpload } from "@/lib/episodes/permissions";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 import { z } from "zod";
 import { loggedEpisodeEvaluationSchema, episodicEvaluationRow, notifyEpisodicEvaluation, evaluationRequiredMessage } from "@/lib/evaluations/evaluate-on-log";
 
@@ -505,7 +506,10 @@ export async function GET(request: NextRequest) {
         allProjectsQuery = allProjectsQuery.eq("call_report.team_id", userData.team_id);
       }
 
-      const { data: allProjectIds, error: countError } = await allProjectsQuery;
+      // Paged: all current episodes exceed PostgREST's 1,000-row cap
+      const orderedAllProjects = allProjectsQuery.order("id");
+      const { data: allProjectIds, error: countError } = await fetchAll<any>((f, t) => orderedAllProjects.range(f, t))
+        .then((data) => ({ data, error: null }), (error) => ({ data: null, error }));
 
       if (countError) {
         logger.error(`Error counting projects: ${countError.message}`);
@@ -541,7 +545,9 @@ export async function GET(request: NextRequest) {
         paginatedProjectsQuery = paginatedProjectsQuery.eq("call_report.team_id", userData.team_id);
       }
 
-      const { data: paginatedProjects, error: projectError } = await paginatedProjectsQuery;
+      const orderedPaginatedProjects = paginatedProjectsQuery.order("id");
+      const { data: paginatedProjects, error: projectError } = await fetchAll<any>((f, t) => orderedPaginatedProjects.range(f, t))
+        .then((data) => ({ data, error: null }), (error) => ({ data: null, error }));
 
       if (projectError) {
         logger.error(`Error fetching projects: ${projectError.message}`);

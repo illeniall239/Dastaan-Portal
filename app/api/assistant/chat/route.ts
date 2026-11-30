@@ -9,6 +9,7 @@ import { PHASE_MEANING } from "@/lib/production-phase";
 import { COMMERCIAL_POSITIONING_OPTIONS, AUDIENCE_FOCUS_OPTIONS } from "@/lib/project-tags";
 import { cleanReply } from "@/lib/assistant/format";
 import { digestBlock, stripOldDigests } from "@/lib/assistant/digest";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 import { PKT_TIME_ZONE } from "@/lib/utils/format-date";
 
 export const dynamic = "force-dynamic";
@@ -1293,26 +1294,28 @@ async function toolQueryTeamFeedback(
   if (range) olQuery = olQuery.gte("submitted_at", range.start.toISOString()).lte("submitted_at", range.end.toISOString());
 
   // Fetch episodes for episodic evaluations
-  const { data: episodes } = await admin
+  const episodes = await fetchAll<any>((f, t) => admin
     .from("episodes")
     .select("id, call_report_id, episode_number").is("archived_at", null)
     .in("call_report_id", reportIds)
-    .eq("is_current", true);
+    .eq("is_current", true).order("id").range(f, t));
 
-  const episodeIds = (episodes as any[] || []).map((e: any) => e.id);
-  const epToCr = new Map((episodes as any[] || []).map((e: any) => [e.id, e.call_report_id]));
+  const episodeIds = episodes.map((e: any) => e.id);
+  const epToCr = new Map(episodes.map((e: any) => [e.id, e.call_report_id]));
 
-  // Fetch episodic evaluations from feedback teams
-  let epQuery: any = episodeIds.length
-    ? admin
-        .from("episodic_evaluations")
-        .select("id, episode_id, evaluator_id, overall_average, decision, submitted_at")
-        .in("episode_id", episodeIds)
-        .in("evaluator_id", feedbackUserIds)
-        .not("submitted_at", "is", null)
+  // Fetch episodic evaluations from feedback teams (paged, kept to these episodes: .in("episode_id", ~1000 ids) overflows the URL)
+  const episodeIdSet = new Set(episodeIds);
+  const epQuery: any = episodeIds.length
+    ? fetchAll<any>((f, t) => {
+        let q = admin
+          .from("episodic_evaluations")
+          .select("id, episode_id, evaluator_id, overall_average, decision, submitted_at")
+          .in("evaluator_id", feedbackUserIds)
+          .not("submitted_at", "is", null);
+        if (range) q = q.gte("submitted_at", range.start.toISOString()).lte("submitted_at", range.end.toISOString());
+        return q.order("id").range(f, t);
+      }).then((rows) => ({ data: rows.filter((e) => episodeIdSet.has(e.episode_id)) }))
     : null;
-
-  if (epQuery && range) epQuery = epQuery.gte("submitted_at", range.start.toISOString()).lte("submitted_at", range.end.toISOString());
 
   // Fetch programmer feedback
   let pfQuery: any = admin
@@ -1653,7 +1656,7 @@ Writer Engagement Tracker — log engagement sessions per writer (not full call 
 Visual analytics: genre breakdown, slot allocation, rating distribution, episode progress. Read-only.
 
 ━━ SCRIPT BANK ━━
-Two tabs: Writer Engagement Reports (all as cards) and Episodes (all linked episodes). Browse only.
+Writer Engagement Reports as cards (no tabs); each card's detail shows its linked episodes. Browse only.
 
 ━━ IDEA ROADMAP ━━
 Ideas grouped by workflow stage. Search and filter. Click to open detail modal.
@@ -1691,7 +1694,7 @@ SIDEBAR SECTIONS — EXACT DETAILS:
 Full management dashboard: Production Phases, Active Projects, Genre & Theme Breakdown (three charts side by side: Commercial Positioning, top themes, Audience Focus / POV), delivery performance, evaluator stats.
 
 ━━ SCRIPT BANK ━━
-Two tabs: Writer Engagement Reports (all as cards) and Episodes (all linked episodes). Browse and view details, but cannot download script files.
+Writer Engagement Reports as cards (no tabs); each card's detail shows its linked episodes. Browse and view details, but cannot download script files.
 
 ━━ PROJECT STATUS ━━
 Live table of active ideas with status, rating, episodes, completion. Read-only.

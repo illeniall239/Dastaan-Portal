@@ -1,7 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { redirect } from "next/navigation";
-import { StoryBank } from "@/components/management/story-bank";
+import { ManagementCallReportsCards } from "@/components/management/management-call-reports-cards";
 import { BackButton } from "@/components/ui/back-button";
 
 export const dynamic = "force-dynamic";
@@ -119,79 +119,6 @@ export default async function ManagementStoryBankPage() {
     attachments: attachmentsByCallReport[report.id] || [],
   }));
 
-  // Fetch episodes linked to call reports or stories
-  const { data: episodes, error: episodesError } = await adminClient
-    .from("episodes")
-    .select(`
-      id,
-      episode_number,
-      title,
-      attachment_url,
-      attachment_name,
-      call_report_id,
-      story_id,
-      created_at,
-      stories:stories(
-        id,
-        story_id,
-        title,
-        genre,
-        writer_originator_name
-      ),
-      call_reports:call_reports(
-        id,
-        working_title,
-        writer_name,
-        meeting_date,
-        meeting_type,
-        creator:users!created_by(team:teams!team_id(name))
-      )
-    `).is("archived_at", null)
-    .order("created_at", { ascending: false });
-
-  if (episodesError) {
-    console.error("❌ Error fetching episodes:");
-    console.error("  - Message:", episodesError.message);
-    console.error("  - Code:", episodesError.code);
-    console.error("  - Details:", episodesError.details);
-    console.error("  - Hint:", episodesError.hint);
-    console.error("  - Full error (JSON):", JSON.stringify(episodesError, null, 2));
-    console.error("  - Full error (Object):", episodesError);
-  }
-
-  // Fetch evaluation counts for each episode
-  const { data: evaluations, error: evaluationsError } = await adminClient
-    .from("episodic_evaluations")
-    .select("episode_id, id");
-
-  if (evaluationsError) {
-    console.error("❌ Error fetching evaluations:");
-    console.error("  - Message:", evaluationsError.message);
-    console.error("  - Code:", evaluationsError.code);
-    console.error("  - Details:", evaluationsError.details);
-    console.error("  - Hint:", evaluationsError.hint);
-    console.error("  - Full error (JSON):", JSON.stringify(evaluationsError, null, 2));
-    console.error("  - Full error (Object):", evaluationsError);
-  }
-
-  const evaluationCounts: Record<string, number> = {};
-  if (evaluations) {
-    evaluations.forEach((evaluation) => {
-      evaluationCounts[evaluation.episode_id] = (evaluationCounts[evaluation.episode_id] || 0) + 1;
-    });
-  }
-
-  const filteredEpisodes = (episodes || []).filter(
-    (episode) =>
-      !episode.call_report_id ||
-      (episode.call_reports as any)?.meeting_type === "call_report"
-  );
-
-  const episodesWithCounts = filteredEpisodes.map((episode) => ({
-    ...episode,
-    evaluation_count: evaluationCounts[episode.id] || 0,
-  }));
-
   return (
     <div className="mobile-container mobile-section">
       <div className="flex flex-col gap-4 sm:gap-6 mb-4 sm:mb-6 md:mb-8">
@@ -204,7 +131,7 @@ export default async function ManagementStoryBankPage() {
         </div>
       </div>
 
-      <StoryBank callReports={callReportsWithAttachments} episodes={episodesWithCounts} userRole={userData.role} />
+      <ManagementCallReportsCards callReports={callReportsWithAttachments} userRole={userData.role} />
     </div>
   );
 }

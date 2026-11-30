@@ -2,6 +2,7 @@ import { createClient } from '@/lib/supabase/server';
 import type { ContentDeliveryItem, ContentDeliveryStats } from '@/types';
 import type { PaginationParams } from '@/types/pagination';
 import { applyPagination } from '@/lib/utils/pagination';
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 /**
  * Filters for content delivery queries
@@ -110,10 +111,10 @@ export async function getContentDeliveryItemsPaginated(
     const callReportIds = callReports?.map(cr => cr.id) || [];
 
     // Fetch episodes count grouped by call_report_id
-    const { data: episodes } = await supabase
+    const episodes = await fetchAll<any>((f, t) => supabase
       .from('episodes')
       .select('id, call_report_id').is('archived_at', null)
-      .in('call_report_id', callReportIds);
+      .in('call_report_id', callReportIds).order('id').range(f, t));
 
     // Create a map of story_id to episode count
     const episodeCountByStory: Record<string, number> = {};

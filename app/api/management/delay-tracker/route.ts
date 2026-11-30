@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { expectedPerDay, scheduleLabel } from "@/lib/writers/commitment-utils";
 import { requireApiAuth } from "@/lib/api/auth";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 export const dynamic = "force-dynamic";
 
@@ -15,9 +16,9 @@ export async function GET() {
     const [{ data: commitments }, { data: episodes }, { data: callReports }, { data: teams }] = await Promise.all([
       admin.from("writer_commitments")
         .select("call_report_id, commitment_schedule, project_initiation_date, commitment_date, revised_commitment_date, revision_reason, is_delivered, delay_notes"),
-      admin.from("episodes")
+      fetchAll((f, t) => admin.from("episodes")
         .select("id, call_report_id, created_at")
-        .eq("is_current", true),
+        .eq("is_current", true).order("id").range(f, t)).then((data) => ({ data })),
       admin.from("call_reports")
         .select("id, working_title, writer_name, total_episodes, team_id, target_slot, team:teams!call_reports_team_id_fkey(name, team_head:users!teams_team_head_id_fkey(name))")
         .is("archived_at", null)

@@ -8,6 +8,7 @@ import { RateLimitPresets } from "@/lib/rate-limit-redis";
 import { logger } from "@/lib/logger";
 import { CACHE_DURATION, createCacheControl } from '@/lib/constants';
 import { requireApiAuth } from "@/lib/api/auth";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 export async function GET(request: NextRequest) {
   try {
@@ -40,23 +41,18 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    let idsQuery = adminClient
-      .from("episodic_evaluations_with_type")
-      .select("episode_id")
-      .order("created_at", { ascending: false });
-
-    if (preFilteredEpisodeIds) {
-      idsQuery = idsQuery.in("episode_id", preFilteredEpisodeIds);
-    }
-
-    const { data: episodeIds, error: idsError } = await idsQuery;
-
-    if (idsError) {
-      throw new Error(`Failed to fetch episode IDs: ${idsError.message}`);
-    }
+    // All evaluations (paged past the 1,000-row cap), newest first; the episodes that have them follow
+    const allEvaluations = await fetchAll<any>((f, t) => {
+      let q = adminClient
+        .from("episodic_evaluations_with_type")
+        .select("*")
+        .order("created_at", { ascending: false }).order("id");
+      if (preFilteredEpisodeIds) q = q.in("episode_id", preFilteredEpisodeIds);
+      return q.range(f, t);
+    });
 
     // Get unique episode IDs
-    const uniqueEpisodeIds = [...new Set(episodeIds?.map(item => item.episode_id) || [])];
+    const uniqueEpisodeIds = [...new Set(allEvaluations.map((item: any) => item.episode_id as string))];
 
     if (uniqueEpisodeIds.length === 0) {
       return NextResponse.json(
@@ -72,42 +68,30 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // Fetch episode details for these IDs
-    const { data: episodesData, error: episodesError } = await adminClient
-      .from("episodes")
-      .select(`
-        id,
-        episode_number,
-        title,
-        call_report_id,
-        attachment_name,
-        created_at,
-        updated_at,
-        call_reports(
-          working_title
-        )
-      `)
-      .in("id", uniqueEpisodeIds)
-      .order("created_at", { ascending: false });
-
-    if (episodesError) {
-      throw new Error(`Failed to fetch episodes: ${episodesError.message}`);
-    }
-
-    // OPTIMIZATION: Fetch all evaluations in a single query instead of N queries
-    const { data: allEvaluations, error: evaluationsError } = await adminClient
-      .from("episodic_evaluations_with_type")
-      .select("*")
-      .in("episode_id", uniqueEpisodeIds)
-      .order("created_at", { ascending: false });
+    // Fetch episode details (one project, or all of them paged; a ~1,000-id .in() overflows the URL)
+    const evaluatedEpisodeIds = new Set(uniqueEpisodeIds);
+    const episodesData = (await fetchAll<any>((f, t) => {
+      let q = adminClient
+        .from("episodes")
+        .select(`
+          id,
+          episode_number,
+          title,
+          call_report_id,
+          attachment_name,
+          created_at,
+          updated_at,
+          call_reports(
+            working_title
+          )
+        `)
+        .order("created_at", { ascending: false }).order("id");
+      if (filterCallReportId) q = q.eq("call_report_id", filterCallReportId);
+      return q.range(f, t);
+    })).filter((ep: any) => evaluatedEpisodeIds.has(ep.id));
 
     // Feedback Communication (pasted email + attachments) isn't in the view
     await mergeEvaluationFeedback(adminClient, "episodic_evaluations", "episode_id", uniqueEpisodeIds, allEvaluations || []);
-
-    if (evaluationsError) {
-      logger.error("Error fetching episodic evaluations:", { error: evaluationsError });
-      // Continue with empty evaluations rather than failing completely
-    }
 
     // Group evaluations by episode_id
     const evaluationsByEpisode = new Map();

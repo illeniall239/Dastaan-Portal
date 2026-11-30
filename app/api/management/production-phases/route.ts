@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { requireApiAuth } from "@/lib/api/auth";
 import { getProjectRatings } from "@/lib/management/project-ratings-server";
 import { getProductionPhase } from "@/lib/production-phase";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 export const dynamic = "force-dynamic";
 
@@ -19,10 +20,10 @@ export async function GET() {
         .select("id, working_title, writer_name, total_episodes, team_id, target_slot, team:teams!call_reports_team_id_fkey(name, team_head:users!teams_team_head_id_fkey(name))")
         .is("archived_at", null)
         .eq("meeting_type", "call_report"),
-      admin.from("episodes")
+      fetchAll((f, t) => admin.from("episodes")
         .select("id, call_report_id").is("archived_at", null)
         .eq("is_current", true)
-        .not("call_report_id", "is", null),
+        .not("call_report_id", "is", null).order("id").range(f, t)).then((data) => ({ data })),
       admin.from("negotiations")
         .select("call_report_id, estimated_episodes")
         .not("call_report_id", "is", null),

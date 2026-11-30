@@ -24,6 +24,7 @@ import { getProductionMetrics } from "@/lib/production-metrics/server";
 import { TeamBadge } from "@/components/shared/team-badge";
 import { SlotDistributionChart, GenreDistributionChart, ContentTypeChart } from "@/components/evaluator/score-distribution-chart";
 import { ScoreTrendChart } from "@/components/evaluator/score-trend-chart";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 // Add Next.js caching - revalidate every 5 minutes (300 seconds)
 // This significantly improves navigation speed by caching dashboard data
@@ -330,13 +331,13 @@ async function DashboardContent({ userId, userRole, teamId }: { userId: string; 
         .not("average_score", "is", null);
 
       // Fetch episodes for these call reports
-      const { data: episodes } = await adminClient
+      const episodes = await fetchAll<any>((f, t) => adminClient
         .from("episodes")
         .select("id, call_report_id, episode_number").is("archived_at", null)
         .in("call_report_id", ids)
-        .eq("is_current", true);
+        .eq("is_current", true).order("id").range(f, t));
 
-      const epIds = (episodes || []).map((e: any) => e.id);
+      const epIds = new Set(episodes.map((e: any) => e.id));
       const epToCr = new Map<string, string>();
       const epToNum = new Map<string, number>();
       for (const ep of (episodes || []) as any[]) {
@@ -345,14 +346,14 @@ async function DashboardContent({ userId, userRole, teamId }: { userId: string; 
       }
 
       // Fetch episodic evals
-      const { data: epEvals } = epIds.length
-        ? await adminClient
+      // Whole table (paged), kept to these episodes: .in("episode_id", ~1000 ids) overflows the URL
+      const epEvals = epIds.size
+        ? (await fetchAll<any>((f, t) => adminClient
             .from("episodic_evaluations")
             .select("episode_id, overall_average, evaluator:users!evaluator_id(team_id)")
-            .in("episode_id", epIds)
             .not("submitted_at", "is", null)
-            .not("overall_average", "is", null)
-        : { data: [] };
+            .not("overall_average", "is", null).order("id").range(f, t))).filter((e) => epIds.has(e.episode_id))
+        : [];
 
       const scores: { projectId: string; score: number; team: string; type: string; episodeNumber?: number }[] = [];
 

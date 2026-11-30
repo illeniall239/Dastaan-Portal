@@ -16,6 +16,17 @@ export interface ContentTeamAssessment {
   at: string;   // when it was given (the version's upload time)
 }
 
+/** One score that makes up an item's rating (see ProjectRatingsData.counted) */
+export interface CountedScore {
+  group: Exclude<Group, null>;
+  evaluatorId: string;
+  name: string;
+  teamId: string | null;
+  score: number;
+  revision: number;            // 0 = original
+  contentTeamAssessment: boolean;
+}
+
 export interface ProjectRatingsData {
   /** call report id -> ratings by group */
   ratings: Map<string, TeamProjectRatings>;
@@ -29,6 +40,8 @@ export interface ProjectRatingsData {
   contentHeadRated: Set<string>;
   /** call report / episode id -> its Content Team Assessment */
   contentTeamAssessments: Map<string, ContentTeamAssessment>;
+  /** call report / episode id -> exactly the scores its rating is made of (for drill-downs listing evaluators) */
+  counted: Map<string, CountedScore[]>;
 }
 
 export const NO_RATINGS: TeamProjectRatings = {
@@ -125,13 +138,18 @@ export const getProjectRatings = cache(async (): Promise<ProjectRatingsData> => 
   // Content Head of an item: its newest version with a Content Team Assessment and/or heads' scores, averaged
   const versionKey = (itemId: string, revisionId: string | null | undefined) => `${itemId}:${revisionId ?? ""}`;
   const headScoresOf = (rows: any[], itemKey: string, scoreKey: string) => {
-    const byVersion = new Map<string, number[]>();
+    const byVersion = new Map<string, { e: any; score: number }[]>();
     for (const e of latestOf(rows.filter((e) => groupOf(e) === "contentHead"), (e) => versionKey(e[itemKey], e.revision_id))) {
       const k = versionKey(e[itemKey], e.revision_id);
-      byVersion.set(k, [...(byVersion.get(k) ?? []), Number(e[scoreKey])]);
+      byVersion.set(k, [...(byVersion.get(k) ?? []), { e, score: Number(e[scoreKey]) }]);
     }
     return byVersion;
   };
+  const counted = new Map<string, CountedScore[]>();
+  const count = (itemId: string, c: Omit<CountedScore, "name" | "teamId" | "contentTeamAssessment"> & { contentTeamAssessment?: boolean }) =>
+    counted.set(itemId, [...(counted.get(itemId) ?? []), {
+      ...c, name: nameOf.get(c.evaluatorId) ?? "Unknown", teamId: teamOf.get(c.evaluatorId) ?? null, contentTeamAssessment: !!c.contentTeamAssessment,
+    }]);
   const revisionsOf = (rows: any[], itemKey: string) => {
     const byItem = new Map<string, any[]>();
     for (const v of rows) byItem.set(v[itemKey], [...(byItem.get(v[itemKey]) ?? []), v]);
@@ -140,7 +158,7 @@ export const getProjectRatings = cache(async (): Promise<ProjectRatingsData> => 
   const contentHeadOf = (
     item: { type: ContentTeamAssessment["itemType"]; id: string; callReportId: string; score: unknown; by: string | null; at: string },
     revisions: any[] | undefined,
-    heads: Map<string, number[]>
+    heads: Map<string, { e: any; score: number }[]>
   ) => {
     const versions = [
       { id: null as string | null, n: 0, score: item.score, by: item.by, at: item.at },
@@ -152,8 +170,10 @@ export const getProjectRatings = cache(async (): Promise<ProjectRatingsData> => 
     for (const v of versions) {
       const h = heads.get(versionKey(item.id, v.id));
       const initial = v.score != null && isContentTeam(v.by) ? Number(v.score) : null;
-      const parts = [initial, h?.length ? mean(h) : null].filter((x): x is number => x != null);
+      const parts = [initial, h?.length ? mean(h.map((x) => x.score)) : null].filter((x): x is number => x != null);
       if (parts.length) {
+        if (initial != null) count(item.id, { group: "contentHead", evaluatorId: v.by!, score: initial, revision: v.n, contentTeamAssessment: true });
+        for (const x of h ?? []) count(item.id, { group: "contentHead", evaluatorId: x.e.evaluator_id, score: x.score, revision: v.n });
         contentHeadRated.add(item.id);
         contentHeadScore.set(item.id, Math.round(mean(parts) * 10) / 10);
         return { score: mean(parts), evaluated: !!h?.length };
@@ -165,12 +185,15 @@ export const getProjectRatings = cache(async (): Promise<ProjectRatingsData> => 
   // One-liner
   const crHeads = headScoresOf(crEvals, "call_report_id", "average_score");
   const crRevs = revisionsOf(crRevisions, "call_report_id");
+  const crRevisionNumberOf = new Map(crRevisions.map((v: any) => [v.id, v.revision_number as number]));
   const oneLiner = new Map<string, { prog: number[]; dev: number[] }>();
   for (const e of latestOf(crEvals, (e) => e.call_report_id)) {
     const group = groupOf(e);
     const g = oneLiner.get(e.call_report_id) ?? { prog: [], dev: [] };
     if (group === "programming") g.prog.push(Number(e.average_score));
     else if (group === "contentDev") g.dev.push(Number(e.average_score));
+    if (group === "programming" || group === "contentDev")
+      count(e.call_report_id, { group, evaluatorId: e.evaluator_id, score: Number(e.average_score), revision: crRevisionNumberOf.get(e.revision_id) ?? 0 });
     oneLiner.set(e.call_report_id, g);
   }
   for (const report of reports) {
@@ -218,6 +241,7 @@ export const getProjectRatings = cache(async (): Promise<ProjectRatingsData> => 
     const group = groupOf(e);
     if (info && (group === "programming" || group === "contentDev")) {
       add(info.reportId, group, info.number, Number(e.overall_average));
+      count(e.episode_id, { group, evaluatorId: e.evaluator_id, score: Number(e.overall_average), revision: revisionNumberOf.get(e.revision_id) ?? 0 });
       const g = perEpisode.get(e.episode_id) ?? { prog: [], dev: [] };
       (group === "programming" ? g.prog : g.dev).push(Number(e.overall_average));
       perEpisode.set(e.episode_id, g);
@@ -242,5 +266,5 @@ export const getProjectRatings = cache(async (): Promise<ProjectRatingsData> => 
 
   const overall = new Map<string, { oneLiner: OverallRating | null; episodes: OverallRating | null }>();
   for (const [id, r] of ratings) overall.set(id, overallRatings(r));
-  return { ratings, overall, episodeOverall, contentHeadScore, contentHeadRated, contentTeamAssessments };
+  return { ratings, overall, episodeOverall, contentHeadScore, contentHeadRated, contentTeamAssessments, counted };
 });

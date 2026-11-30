@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireApiAuth } from "@/lib/api/auth";
 import { PKT_TIME_ZONE } from "@/lib/utils/format-date";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 export const dynamic = "force-dynamic";
 
@@ -75,20 +76,22 @@ export async function GET(request: NextRequest) {
     const { data: efRows } = await efQuery;
 
     // ── Episode evaluations ───────────────────────────────────────────────
-    let eeQuery = supabase
-      .from("episodic_evaluations")
-      .select(`
-        evaluator_id, submitted_at, original_submission_date,
-        conflict_of_content_score, characterization_score, story_progression_score,
-        main_event_score, small_event_score, dragness_score,
-        freezes_score, whats_next_element_score, overall_assessment_score,
-        episode:episodes!episode_id(id, episode_number, call_report_id, created_at, original_submission_date, logged_by)
-      `)
-      .in("evaluator_id", targetIds)
-      .not("submitted_at", "is", null)
-      .order("submitted_at", { ascending: true });
-    if (fromDate) eeQuery = eeQuery.gte("submitted_at", fromDate);
-    const { data: eeRows } = await eeQuery;
+    const eeRows = await fetchAll<any>((f, t) => {
+      let eeQuery = supabase
+        .from("episodic_evaluations")
+        .select(`
+          evaluator_id, submitted_at, original_submission_date,
+          conflict_of_content_score, characterization_score, story_progression_score,
+          main_event_score, small_event_score, dragness_score,
+          freezes_score, whats_next_element_score, overall_assessment_score,
+          episode:episodes!episode_id(id, episode_number, call_report_id, created_at, original_submission_date, logged_by)
+        `)
+        .in("evaluator_id", targetIds)
+        .not("submitted_at", "is", null)
+        .order("submitted_at", { ascending: true }).order("id");
+      if (fromDate) eeQuery = eeQuery.gte("submitted_at", fromDate);
+      return eeQuery.range(f, t);
+    });
 
     // Drama title lookup for episode evals
     const epCallReportIds = [...new Set(

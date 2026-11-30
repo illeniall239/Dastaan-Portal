@@ -9,6 +9,7 @@
 
 import { createAdminClient } from '@/lib/supabase/admin';
 import { STATUS_CATEGORIES, isStatusInCategory } from './status-mappings';
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 /**
  * Production metrics data structure
@@ -156,11 +157,12 @@ export async function getProductionMetrics(
     }
 
     // Query actual episode records to determine which projects have episodes logged
-    const episodesQuery = supabase
+    const episodesQuery = fetchAll((f, t) => supabase
       .from('episodes')
       .select('call_report_id').is('archived_at', null)
       .eq('is_current', true)
-      .not('call_report_id', 'is', null);
+      .not('call_report_id', 'is', null).order('id').range(f, t))
+      .then((data) => ({ data, error: null as any }), (error) => ({ data: null, error }));
 
     const [callReportsResult, episodesResult] = await Promise.all([query, episodesQuery]);
 

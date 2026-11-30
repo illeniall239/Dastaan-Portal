@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireApiAuth } from "@/lib/api/auth";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 export const dynamic = "force-dynamic";
 
@@ -38,19 +39,19 @@ export async function GET(request: NextRequest) {
           .from("evaluator_forms")
           .select("evaluator_id")
           .in("evaluator_id", memberIds),
-        admin
+        fetchAll((f, t) => admin
           .from("episodic_evaluations")
           .select("evaluator_id")
-          .in("evaluator_id", memberIds),
+          .in("evaluator_id", memberIds).order("id").range(f, t)).then((data) => ({ data })),
         admin
           .from("call_reports")
           .select("created_by")
           .in("created_by", memberIds),
-        admin
+        fetchAll((f, t) => admin
           .from("user_sessions")
           .select("user_id, login_at, last_seen_at, logout_at, active_minutes")
           .in("user_id", memberIds)
-          .order("login_at", { ascending: false }),
+          .order("login_at", { ascending: false }).order("id").range(f, t)).then((data) => ({ data })),
       ]);
 
     // Count per member

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireApiAuth } from "@/lib/api/auth";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 export const dynamic = "force-dynamic";
 
@@ -13,11 +14,11 @@ export async function GET() {
     const admin = createAdminClient();
 
     const [{ data: revisions }, { data: episodes }, { data: callReports }, { data: teams }] = await Promise.all([
-      admin.from("episode_revisions").select("id, episode_id, revision_number"),
-      admin
+      fetchAll((f, t) => admin.from("episode_revisions").select("id, episode_id, revision_number").order("id").range(f, t)).then((data) => ({ data })),
+      fetchAll((f, t) => admin
         .from("episodes")
         .select("id, call_report_id, episode_number")
-        .eq("is_current", true),
+        .eq("is_current", true).order("id").range(f, t)).then((data) => ({ data })),
       admin
         .from("call_reports")
         .select("id, working_title, writer_name, team_id")

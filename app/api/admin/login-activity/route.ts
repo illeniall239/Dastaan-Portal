@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 export const dynamic = "force-dynamic";
 
@@ -52,12 +53,10 @@ export async function GET(_request: NextRequest) {
     }
 
     // Fetch all sessions
-    const { data: sessions, error: sessionsErr } = await adminClient
+    const sessions = await fetchAll<any>((f, t) => adminClient
       .from("user_sessions")
       .select("id, user_id, login_at, last_seen_at, logout_at")
-      .order("login_at", { ascending: false });
-
-    if (sessionsErr) throw sessionsErr;
+      .order("login_at", { ascending: false }).order("id").range(f, t));
 
     const NOW = Date.now();
     const TEN_MIN = 10 * 60 * 1000;

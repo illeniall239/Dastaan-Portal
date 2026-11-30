@@ -2,6 +2,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { cachedQuery, CacheTags } from "@/lib/cache/request-cache";
 import { handleError } from "@/lib/errors";
 import { EVALUATOR_ROLES, DATE_TIME } from '@/lib/constants';
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 /**
  * Evaluator Performance Analytics for Management Dashboard
@@ -67,10 +68,10 @@ export async function getEvaluatorOverview(): Promise<EvaluatorOverview> {
       .not("submitted_at", "is", null);
 
     // Get all episodic evaluations with timestamps
-    const { data: episodicEvals } = await adminClient
+    const episodicEvals = await fetchAll<any>((f, t) => adminClient
       .from("episodic_evaluations")
       .select("evaluator_id, created_at, submitted_at")
-      .not("submitted_at", "is", null);
+      .not("submitted_at", "is", null).order("id").range(f, t));
 
     const totalEvaluators = evaluators?.length || 0;
     const totalEvaluations = (callReportEvals?.length || 0) + (episodicEvals?.length || 0);
@@ -271,11 +272,11 @@ export async function getEvaluatorActivityHeatmap(): Promise<EvaluatorActivity[]
       .gte("created_at", twelveWeeksAgoISO)
       .in("evaluator_id", evaluatorIds); // Filter at database level
 
-    const { data: episodicEvals } = await adminClient
+    const episodicEvals = await fetchAll<any>((f, t) => adminClient
       .from("episodic_evaluations")
       .select("evaluator_id, submitted_at")
       .gte("submitted_at", twelveWeeksAgoISO)
-      .in("evaluator_id", evaluatorIds); // Filter at database level
+      .in("evaluator_id", evaluatorIds).order("id").range(f, t)); // Filter at database level
 
     // Build a map for O(1) lookup instead of O(n) filtering
     const evaluatorDataMap = new Map<string, Array<Date>>();

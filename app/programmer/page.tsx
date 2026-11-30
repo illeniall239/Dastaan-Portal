@@ -24,6 +24,7 @@ import { formatDateTime, formatDate } from "@/lib/utils/format-date";
 import { ProductionMetricsCards } from "@/components/dashboard/production-metrics-cards";
 import { getProductionMetrics } from "@/lib/production-metrics/server";
 import { TeamBadge } from "@/components/shared/team-badge";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 // Add Next.js caching - revalidate every 5 minutes (300 seconds)
 export const revalidate = 300;
@@ -154,19 +155,21 @@ async function DashboardContent({ userId, userRole, teamId, teamType }: { userId
       // Episodic evaluation status breakdown (submitted vs pending)
       (async () => {
         if (isRestrictedProgrammer) {
-          return adminClient
+          return fetchAll((f, t) => adminClient
             .from("episodic_evaluations")
             .select("submitted_at")
-            .in("evaluator_id", teamMemberIds);
+            .in("evaluator_id", teamMemberIds).order("id").range(f, t)).then((data) => ({ data }));
         }
-        let q = adminClient
-          .from("episodic_evaluations")
-          .select("submitted_at, evaluator:users!evaluator_id!inner(role)")
-          .eq("evaluator.role", "programmer");
-        if (contentDevUserIds.length > 0) {
-          q = q.not("evaluator_id", "in", `(${contentDevUserIds.join(",")})`);
-        }
-        return q;
+        return fetchAll((f, t) => {
+          let q = adminClient
+            .from("episodic_evaluations")
+            .select("submitted_at, evaluator:users!evaluator_id!inner(role)")
+            .eq("evaluator.role", "programmer");
+          if (contentDevUserIds.length > 0) {
+            q = q.not("evaluator_id", "in", `(${contentDevUserIds.join(",")})`);
+          }
+          return q.order("id").range(f, t);
+        }).then((data) => ({ data }));
       })(),
     ]),
 

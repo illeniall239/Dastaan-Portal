@@ -6,6 +6,7 @@ import { RateLimitPresets } from "@/lib/rate-limit-redis";
 import { formatTeamDisplayName } from "@/lib/management/team-display";
 import { PKT_TIME_ZONE } from "@/lib/utils/format-date";
 import { getProjectRatings } from "@/lib/management/project-ratings-server";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 export const dynamic = "force-dynamic";
 
@@ -84,7 +85,7 @@ export async function GET(request: NextRequest) {
     //    embedded revisions, evaluations, and tracking in ONE round-trip.
     //    Filters on call_report_id (small array) to avoid URL-length issues
     //    that caused TypeError: fetch failed with .in(episode_id, largeArray).
-    const { data: allEpisodes, error: epErr } = await admin
+    const allEpisodes = await fetchAll<any>((f, t) => admin
       .from("episodes")
       .select(`
         id, call_report_id, episode_number, created_at, original_submission_date, is_current,
@@ -93,9 +94,7 @@ export async function GET(request: NextRequest) {
         episode_tracking(payment_request_date, payment_date, tracking_status)
       `).is("archived_at", null)
       .in("call_report_id", reportIds)
-      .order("episode_number", { ascending: true });
-
-    if (epErr) throw new Error(`episodes: ${epErr.message}`);
+      .order("episode_number", { ascending: true }).order("id").range(f, t));
 
     // 2b. Fetch call report (one-liner) evaluations for team-wise feedback
     const { data: crEvals, error: crEvalsErr } = await admin

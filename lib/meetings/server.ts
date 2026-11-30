@@ -7,6 +7,7 @@ import {
 import { logger } from "@/lib/logger";
 import { MANDATORY_APPROVER_EMAILS } from "@/lib/approvals/config";
 import { PKT_TIME_ZONE } from "@/lib/utils/format-date";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 export interface MeetingWriter {
   writer_id: string;
@@ -432,11 +433,12 @@ export async function getAllCallReports() {
         .select("call_report_id, revision_number, comment, created_at, original_submission_date")
         .in("call_report_id", reportIds)
         .order("revision_number", { ascending: false }),
-      supabase
+      fetchAll((f, t) => supabase
         .from("episodes")
         .select("call_report_id, episode_number, initial_assessment, average_initial_assessment, assessment_count, logged_by_user:users!logged_by(name)").is("archived_at", null)
         .in("call_report_id", reportIds)
-        .order("episode_number", { ascending: true }),
+        .order("episode_number", { ascending: true }).order("id").range(f, t))
+        .then((data) => ({ data, error: null as any }), (error) => ({ data: null, error })),
       supabase
         .from("story_approvals")
         .select("call_report_id, decision, approver_type, user:users!user_id(email, name)")

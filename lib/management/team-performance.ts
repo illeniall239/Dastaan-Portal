@@ -4,6 +4,7 @@ import { handleError } from "@/lib/errors";
 import type { TeamPerformance, TeamType } from "@/types";
 import { cachedQuery, CacheTags } from "@/lib/cache/request-cache";
 import { PKT_TIME_ZONE } from "@/lib/utils/format-date";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 /**
  * Team Performance Analytics Library
@@ -264,12 +265,12 @@ export async function getAllTeamPerformanceCached(): Promise<TeamPerformanceExte
           .from("team_performance")
           .select("*")
           .order("call_reports_created", { ascending: false }),
-        supabase
+        fetchAll((f, t) => supabase
           .from("episodes")
-          .select("id, call_report:call_reports!call_report_id(team_id)").is("archived_at", null),
-        supabase
+          .select("id, call_report:call_reports!call_report_id(team_id)").is("archived_at", null).order("id").range(f, t)).then((data) => ({ data })),
+        fetchAll((f, t) => supabase
           .from("episodic_evaluations")
-          .select("id, evaluator:users!evaluator_id(team_id)"),
+          .select("id, evaluator:users!evaluator_id(team_id)").order("id").range(f, t)).then((data) => ({ data })),
       ]);
 
       if (error) {

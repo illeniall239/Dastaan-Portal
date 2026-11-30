@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireApiAuth } from "@/lib/api/auth";
 import { PKT_TIME_ZONE } from "@/lib/utils/format-date";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 export const dynamic = "force-dynamic";
 
@@ -111,10 +112,11 @@ export async function GET(request: NextRequest) {
         .gte("submitted_at", rangeStart)
         .lt("submitted_at", rangeEnd)
         .not("submitted_at", "is", null),
-      supabase
+      fetchAll((f, t) => supabase
         .from("episodes")
-        .select("id, logged_by, created_at, original_submission_date").is("archived_at", null),
-      supabase
+        .select("id, episode_number, logged_by, created_at, original_submission_date").is("archived_at", null)
+        .order("id").range(f, t)).then((data) => ({ data, error: null })),
+      fetchAll((f, t) => supabase
         .from("episodic_evaluations")
         .select(`evaluator_id, submitted_at, original_submission_date, episode_id,
           conflict_of_content_score, characterization_score, story_progression_score,
@@ -122,7 +124,7 @@ export async function GET(request: NextRequest) {
           freezes_score, whats_next_element_score, overall_assessment_score`)
         .gte("submitted_at", rangeStart)
         .lt("submitted_at", rangeEnd)
-        .not("submitted_at", "is", null),
+        .not("submitted_at", "is", null).order("id").range(f, t)).then((data) => ({ data, error: null })),
     ]);
 
     if (callReportsRes.error) throw callReportsRes.error;
@@ -131,26 +133,18 @@ export async function GET(request: NextRequest) {
     if (epicEvalRes.error)    throw epicEvalRes.error;
 
     // Episode number lookup for EP range
-    const episodeIds = [...new Set((epicEvalRes.data ?? []).map((e: any) => e.episode_id).filter(Boolean))];
     const episodeNumberMap = new Map<string, number>();
-    if (episodeIds.length) {
-      const { data: epNums } = await supabase
-        .from("episodes")
-        .select("id, episode_number")
-        .in("id", episodeIds);
-      (epNums ?? []).forEach((e: any) => episodeNumberMap.set(e.id, e.episode_number));
-    }
+    (episodesRes.data ?? []).forEach((e: any) => episodeNumberMap.set(e.id, e.episode_number));
 
     // ── 3. Sessions for last login + median ───────────────────────────────
-    const sessionQuery = supabase
-      .from("user_sessions")
-      .select("user_id, login_at, logout_at, active_minutes")
-      .in("user_id", userIds)
-      .order("login_at", { ascending: false });
-
-    const { data: sessions } = fromDate
-      ? await sessionQuery.gte("login_at", fromDate)
-      : await sessionQuery;
+    const sessions = await fetchAll<any>((f, t) => {
+      const sessionQuery = supabase
+        .from("user_sessions")
+        .select("user_id, login_at, logout_at, active_minutes")
+        .in("user_id", userIds)
+        .order("login_at", { ascending: false }).order("id");
+      return (fromDate ? sessionQuery.gte("login_at", fromDate) : sessionQuery).range(f, t);
+    });
 
     const sessionsByUser = new Map<string, any[]>();
     (sessions ?? []).forEach((s: any) => {
@@ -306,7 +300,7 @@ export async function GET(request: NextRequest) {
       }
 
       // Episode evaluations
-      const { data: eeTurnaround } = await supabase
+      const eeTurnaround = await fetchAll<any>((f, t) => supabase
         .from("episodic_evaluations")
         .select(`
           evaluator_id, submitted_at, original_submission_date,
@@ -317,7 +311,7 @@ export async function GET(request: NextRequest) {
         `)
         .in("evaluator_id", targetIds)
         .not("submitted_at", "is", null)
-        .order("submitted_at", { ascending: true });
+        .order("submitted_at", { ascending: true }).order("id").range(f, t));
 
       // Collect call_report_ids from episodes to fetch working titles
       const epCallReportIds = [...new Set(

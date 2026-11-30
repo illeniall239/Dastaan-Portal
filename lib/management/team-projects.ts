@@ -2,6 +2,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { formatTeamDisplayName, getTeamDisplayLabel } from "@/lib/management/team-display";
 import { getProjectRatings, NO_RATINGS } from "@/lib/management/project-ratings-server";
 import type { TeamProjectRatings } from "@/lib/management/project-ratings";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 export type { TeamProjectRatings, EpisodeGroupRating } from "@/lib/management/project-ratings";
 
@@ -69,9 +70,9 @@ export async function getTeamProjects(): Promise<TeamProjectGroup[]> {
         .is("archived_at", null)
         .eq("meeting_type", "call_report")
         .order("meeting_date", { ascending: false }),
-      admin
+      fetchAll((f, t) => admin
         .from("episodic_evaluations")
-        .select("id, episode_id"),
+        .select("id, episode_id").order("id").range(f, t)).then((data) => ({ data })),
     ]);
 
   if (teamsError) {

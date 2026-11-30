@@ -29,29 +29,20 @@ export async function GET() {
 
     const admin = createAdminClient();
 
-    const [{ data: callReports }, { data: evalForms }, episodes, { data: epEvals }, { data: teams }, { overall, episodeOverall, contentTeamAssessments }] = await Promise.all([
+    const [{ data: callReports }, episodes, { data: teams }, { overall, episodeOverall, counted }] = await Promise.all([
       admin.from("call_reports")
         .select("id, working_title, team_id")
         .is("archived_at", null)
         .eq("meeting_type", "call_report")
         .order("working_title"),
-      admin.from("evaluator_forms")
-        .select("call_report_id, average_score, evaluator:users!evaluator_forms_evaluator_id_fkey(name, team_id)")
-        .not("submitted_at", "is", null)
-        .not("average_score", "is", null),
       fetchAll<any>((f, t) => admin.from("episodes")
         .select("id, call_report_id, episode_number").is("archived_at", null)
         .not("call_report_id", "is", null).order("id").range(f, t)),
-      admin.from("episodic_evaluations")
-        .select("episode_id, overall_average, evaluator:users!episodic_evaluations_evaluator_id_fkey(name, team_id)")
-        .not("submitted_at", "is", null)
-        .not("overall_average", "is", null),
       admin.from("teams")
         .select("id, name, team_type, team_head:users!teams_team_head_id_fkey(name)"),
-      // Each point is the item's rating (Team Overview rule); the content team member's own score is listed with the evaluators
+      // Each point is the item's rating (Team Overview rule), listed with exactly the scores it is made of
       getProjectRatings(),
     ]);
-    const memberScore = (a: { byName: string; score: number }) => ({ name: a.byName, teamName: "Content Team", score: a.score });
 
     // Team display names (for project labels)
     const teamMap = new Map(
@@ -78,65 +69,30 @@ export async function GET() {
       })
     );
 
-    // One-liner scores per CR with evaluator names + team
-    type EvalDetail = { name: string; score: number; teamName: string };
-    const crOneLiner = new Map<string, EvalDetail[]>();
-    for (const ef of evalForms || []) {
-      if (!crOneLiner.has(ef.call_report_id)) crOneLiner.set(ef.call_report_id, []);
-      const evaluator: any = Array.isArray(ef.evaluator) ? ef.evaluator[0] : ef.evaluator;
-      crOneLiner.get(ef.call_report_id)!.push({
-        name: evaluator?.name || "Unknown",
-        score: ef.average_score,
-        teamName: evalTeamMap.get(evaluator?.team_id) || "Other",
-      });
-    }
+    // The scores an item's rating is made of, labelled with the version each one is of
+    const evaluatorsOf = (itemId: string) => (counted.get(itemId) ?? []).map((c) => ({
+      name: `${c.name} (${c.revision ? `Rev ${c.revision}` : "Original"})`,
+      score: Math.round(c.score * 10) / 10,
+      teamName: c.contentTeamAssessment ? "Content Team" : evalTeamMap.get(c.teamId) || "Other",
+    }));
 
-    // Episode → CR map + episode_number
-    const epInfo = new Map<string, { crId: string; epNum: number }>();
+    // Episodes per CR
     const crEpisodes = new Map<string, { id: string; epNum: number }[]>();
     for (const ep of episodes) {
-      epInfo.set(ep.id, { crId: ep.call_report_id, epNum: ep.episode_number });
       crEpisodes.set(ep.call_report_id, [...(crEpisodes.get(ep.call_report_id) ?? []), { id: ep.id, epNum: ep.episode_number }]);
-    }
-
-    // Per CR, per episode_number: collect scores with evaluator names
-    const crEpScores = new Map<string, Map<number, EvalDetail[]>>();
-    for (const ee of epEvals || []) {
-      const info = epInfo.get(ee.episode_id);
-      if (!info) continue;
-      if (!crEpScores.has(info.crId)) crEpScores.set(info.crId, new Map());
-      const epMap = crEpScores.get(info.crId)!;
-      if (!epMap.has(info.epNum)) epMap.set(info.epNum, []);
-      const evaluator: any = Array.isArray(ee.evaluator) ? ee.evaluator[0] : ee.evaluator;
-      epMap.get(info.epNum)!.push({
-        name: evaluator?.name || "Unknown",
-        score: ee.overall_average,
-        teamName: evalTeamMap.get(evaluator?.team_id) || "Other",
-      });
     }
 
     // Build results
     const projects = (callReports || [])
       .map((cr) => {
-        const olScores = crOneLiner.get(cr.id);
-        const epScoresMap = crEpScores.get(cr.id);
-
         const olAvg = overall.get(cr.id)?.oneLiner?.score ?? null;
-        const olTeam = contentTeamAssessments.get(cr.id);
-        const olEvaluators = [
-          ...(olTeam ? [memberScore(olTeam)] : []),
-          ...(olScores?.map((e) => ({ name: e.name, score: Math.round(e.score * 10) / 10, teamName: e.teamName })) || []),
-        ];
+        const olEvaluators = olAvg === null ? [] : evaluatorsOf(cr.id);
 
         const episodeTrend: { episode: number; avgScore: number; evalCount: number; evaluators: { name: string; score: number }[] }[] = [];
         for (const ep of [...(crEpisodes.get(cr.id) ?? [])].sort((a, b) => a.epNum - b.epNum)) {
           const rating = episodeOverall.get(ep.id);
           if (rating == null) continue;
-          const team = contentTeamAssessments.get(ep.id);
-          const evaluators = [
-            ...(team ? [memberScore(team)] : []),
-            ...(epScoresMap?.get(ep.epNum) ?? []).map((e) => ({ name: e.name, score: Math.round(e.score * 10) / 10, teamName: e.teamName })),
-          ];
+          const evaluators = evaluatorsOf(ep.id);
           episodeTrend.push({ episode: ep.epNum, avgScore: rating, evalCount: evaluators.length, evaluators });
         }
 

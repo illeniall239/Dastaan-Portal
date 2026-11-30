@@ -5,6 +5,7 @@ import { applyRateLimit } from "@/lib/api-middleware";
 import { RateLimitPresets } from "@/lib/rate-limit-redis";
 import { formatTeamDisplayName } from "@/lib/management/team-display";
 import { PKT_TIME_ZONE } from "@/lib/utils/format-date";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 export const dynamic = "force-dynamic";
 
@@ -74,7 +75,7 @@ export async function GET(request: NextRequest) {
 
     const reportIds = callReports.map((r) => r.id);
 
-    const { data: allEpisodes, error: epErr } = await admin
+    const allEpisodes = await fetchAll<any>((f, t) => admin
       .from("episodes")
       .select(`
         id, call_report_id, episode_number, created_at, original_submission_date, is_current,
@@ -83,9 +84,7 @@ export async function GET(request: NextRequest) {
         episode_tracking(payment_request_date, payment_date, tracking_status)
       `).is("archived_at", null)
       .in("call_report_id", reportIds)
-      .order("episode_number", { ascending: true });
-
-    if (epErr) throw new Error(`episodes: ${epErr.message}`);
+      .order("episode_number", { ascending: true }).order("id").range(f, t));
 
     const { data: crEvals, error: crEvalsErr } = await admin
       .from("evaluator_forms")

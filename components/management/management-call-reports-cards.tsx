@@ -18,6 +18,7 @@ import { CalendarDays, Users, FileText, Share2, Eye, Search } from "lucide-react
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import { formatInTimeZone } from "date-fns-tz";
 import { PKT_TIME_ZONE } from "@/lib/utils/format-date";
+import { cleanEmailTeamName } from "@/lib/management/team-display";
 
 interface ManagementCallReportsCardsProps {
   callReports: any[];
@@ -139,7 +140,7 @@ export function ManagementCallReportsCards({ callReports, userRole }: Management
           const storyTitle = report.stories?.title;
           const genre = report.stories?.genre;
           const writer = report.writer_name || report.stories?.writer_originator_name || "Unknown writer";
-          const teamName = report.creator?.team?.name;
+          const teamName = report.creator?.team?.name ? cleanEmailTeamName(report.creator.team.name) : null;
 
           return (
             <Card key={report.id} className="flex flex-col">

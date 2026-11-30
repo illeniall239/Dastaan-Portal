@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { formatTeamDisplayName } from "@/lib/management/team-display";
 import { requireApiAuth } from "@/lib/api/auth";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 export const dynamic = "force-dynamic";
 
@@ -20,11 +21,11 @@ export async function GET(request: NextRequest) {
     const sixMonthsAgo = new Date();
     sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
 
-    const { data: episodes } = await admin
+    const episodes = await fetchAll<any>((f, t) => admin
       .from("episodes")
       .select("id, created_at, original_submission_date, call_report:call_reports!call_report_id(team_id)").is("archived_at", null)
       .not("call_report_id", "is", null)
-      .gte("created_at", sixMonthsAgo.toISOString());
+      .gte("created_at", sixMonthsAgo.toISOString()).order("id").range(f, t));
 
     // Get one-liners per team in same period
     const { data: callReports } = await admin

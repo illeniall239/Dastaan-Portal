@@ -1,6 +1,7 @@
 import { createAdminClient } from '@/lib/supabase/admin';
 import { cachedQuery, CacheTags } from '@/lib/cache/request-cache';
 import { handleError } from '@/lib/errors';
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 export interface DramaWithEpisodes {
   callReportId: string;
@@ -88,15 +89,16 @@ export async function getDramasWithEpisodes(): Promise<DramaWithEpisodes[]> {
   const callReportIds = callReports.map(cr => cr.id);
 
   // Step 2: Fetch ALL episodes for these call reports
-  const { data: episodes, error: episodesError } = await supabase
+  const { data: episodes, error: episodesError } = await fetchAll<any>((f, t) => supabase
     .from('episodes')
     .select('id, episode_number, call_report_id').is('archived_at', null)
-    .in('call_report_id', callReportIds);
+    .in('call_report_id', callReportIds).order('id').range(f, t))
+    .then((data) => ({ data, error: null as any }), (error) => ({ data: null, error }));
 
   // Step 3: Fetch ALL evaluations separately to avoid nested query issues
-  const { data: allEvaluations } = await supabase
+  const allEvaluations = await fetchAll<any>((f, t) => supabase
     .from('episodic_evaluations')
-    .select('id, episode_id');
+    .select('id, episode_id').order('id').range(f, t));
 
   // Build a set of episode IDs that have evaluations
   const episodeHasEvaluations = new Set(
@@ -237,11 +239,12 @@ export async function getAllEpisodesAndEvaluatorsBatch(
   const supabase = createAdminClient();
 
   // Query 1: Fetch episodes WITHOUT nested evaluations
-  const { data: allEpisodes, error: episodesError } = await supabase
+  const { data: allEpisodes, error: episodesError } = await fetchAll<any>((f, t) => supabase
     .from('episodes')
     .select('id, episode_number, call_report_id').is('archived_at', null)
     .in('call_report_id', dramaIds)
-    .order('episode_number', { ascending: true });
+    .order('episode_number', { ascending: true }).order('id').range(f, t))
+    .then((data) => ({ data, error: null as any }), (error) => ({ data: null, error }));
 
   if (episodesError) {
     // Error fetching episodes - return empty results

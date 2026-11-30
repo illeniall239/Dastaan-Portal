@@ -13,6 +13,7 @@ import { formatDateTime } from "@/lib/utils/format-date";
 import { SlotDistributionChart, GenreDistributionChart, ContentTypeChart } from "@/components/evaluator/score-distribution-chart";
 import type { ChartProject } from "@/components/evaluator/score-distribution-chart";
 import { AssessmentVsEvaluationChart } from "@/components/content-department/assessment-vs-evaluation-chart";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 // Add Next.js caching - revalidate every 30 seconds
 export const revalidate = 300; // 5 minutes for better performance
@@ -121,12 +122,12 @@ async function DashboardContent({ userId, userRole, teamId }: { userId: string; 
         .select("call_report_id, slot, average_score, submitted_at")
         .in("call_report_id", crIds)
         .not("submitted_at", "is", null),
-      adminClient
+      fetchAll((f, t) => adminClient
         .from("episodes")
         .select("id, call_report_id, episode_number, initial_assessment").is("archived_at", null)
         .in("call_report_id", crIds)
         .eq("is_current", true)
-        .order("episode_number", { ascending: true }),
+        .order("episode_number", { ascending: true }).order("id").range(f, t)).then((data) => ({ data })),
     ]);
 
     const forms = (formsRes.data || []) as any[];
@@ -170,19 +171,20 @@ async function DashboardContent({ userId, userRole, teamId }: { userId: string; 
 
     // Episodic comparison (parallel: revisions + evals)
     if (episodes.length > 0) {
-      const epIds = episodes.map((e: any) => e.id);
+      // Read whole tables (paged) and keep these episodes: .in("episode_id", ~1000 ids) overflows the URL
+      const epIds = new Set(episodes.map((e: any) => e.id));
       const [epRevisionsRes, epEvalsRes] = await Promise.all([
-        adminClient
+        fetchAll<any>((f, t) => adminClient
           .from("episode_revisions")
           .select("episode_id, initial_assessment")
-          .in("episode_id", epIds)
-          .not("initial_assessment", "is", null),
-        adminClient
+          .not("initial_assessment", "is", null).order("id").range(f, t))
+          .then((rows) => ({ data: rows.filter((r) => epIds.has(r.episode_id)) })),
+        fetchAll<any>((f, t) => adminClient
           .from("episodic_evaluations")
           .select("episode_id, overall_average")
-          .in("episode_id", epIds)
           .not("submitted_at", "is", null)
-          .not("overall_average", "is", null),
+          .not("overall_average", "is", null).order("id").range(f, t))
+          .then((rows) => ({ data: rows.filter((r) => epIds.has(r.episode_id)) })),
       ]);
 
       const epRevMap = new Map<string, number>();

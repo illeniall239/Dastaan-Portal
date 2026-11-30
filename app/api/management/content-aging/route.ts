@@ -7,6 +7,7 @@ import { logger } from "@/lib/logger";
 import { applyRateLimit } from "@/lib/api-middleware";
 import { RateLimitPresets } from "@/lib/rate-limit-redis";
 import { PKT_TIME_ZONE } from "@/lib/utils/format-date";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 export const dynamic = "force-dynamic";
 
@@ -135,24 +136,21 @@ export async function GET(request: NextRequest) {
     );
 
     // 2. Fetch episodes for these call reports
-    const { data: episodes, error: epErr } = await admin
+    const episodes = await fetchAll<any>((f, t) => admin
       .from("episodes")
       .select("id, call_report_id, episode_number, created_at, original_submission_date").is("archived_at", null)
       .in("call_report_id", reportIds)
       .eq("is_current", true)
-      .order("episode_number", { ascending: true });
-
-    if (epErr) throw new Error(`episodes query failed: ${epErr.message} (${epErr.code})`);
+      .order("episode_number", { ascending: true }).order("id").range(f, t));
 
     // 3. Fetch episodic evaluations + episode revisions
-    const episodeIds = (episodes || []).map((e) => e.id);
+    // Read whole tables (paged) and keep these episodes: .in("episode_id", ~1000 ids) overflows the URL
+    const episodeIds = new Set((episodes || []).map((e) => e.id));
 
-    const { data: epRevisions } = episodeIds.length
-      ? await admin
-          .from("episode_revisions")
-          .select("episode_id, revision_number, created_at, original_submission_date")
-          .in("episode_id", episodeIds)
-      : { data: [] };
+    const epRevisions = (await fetchAll<any>((f, t) => admin
+      .from("episode_revisions")
+      .select("episode_id, revision_number, created_at, original_submission_date")
+      .order("id").range(f, t))).filter((r) => episodeIds.has(r.episode_id));
 
     // Build episode → call_report lookup for revision grouping
     const episodeToReport = new Map<string, string>();
@@ -160,15 +158,13 @@ export async function GET(request: NextRequest) {
       episodeToReport.set(ep.id, ep.call_report_id);
     }
 
-    const { data: epEvals } = episodeIds.length
-      ? await admin
-          .from("episodic_evaluations")
-          .select(`
-            episode_id, evaluator_id, overall_average, submitted_at, original_submission_date,
-            evaluator:users!evaluator_id(id, name, email, role)
-          `)
-          .in("episode_id", episodeIds)
-      : { data: [] };
+    const epEvals = (await fetchAll<any>((f, t) => admin
+      .from("episodic_evaluations")
+      .select(`
+        episode_id, evaluator_id, overall_average, submitted_at, original_submission_date,
+        evaluator:users!evaluator_id(id, name, email, role)
+      `)
+      .order("id").range(f, t))).filter((e) => episodeIds.has(e.episode_id));
 
     // 4. Fetch negotiations
     const { data: negotiations } = await admin

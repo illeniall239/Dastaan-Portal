@@ -23,28 +23,20 @@ export async function GET() {
 
     const admin = createAdminClient();
 
-    const [{ data: callReports }, { data: evalForms }, episodes, { data: epEvals }, { data: teams }, { overall, contentTeamAssessments }] =
+    const [{ data: callReports }, episodes, { data: teams }, { overall, counted }] =
       await Promise.all([
         admin.from("call_reports")
           .select("id, working_title, writer_name, team_id, target_slot, content_type, total_episodes, received_episodes")
           .is("archived_at", null)
           .eq("meeting_type", "call_report")
           .order("working_title"),
-        admin.from("evaluator_forms")
-          .select("call_report_id, average_score, evaluator:users!evaluator_forms_evaluator_id_fkey(name, team_id)")
-          .not("submitted_at", "is", null)
-          .not("average_score", "is", null),
         fetchAll<any>((f, t) => admin.from("episodes")
           .select("id, call_report_id").is("archived_at", null)
           .eq("is_current", true)
           .not("call_report_id", "is", null).order("id").range(f, t)),
-        admin.from("episodic_evaluations")
-          .select("episode_id, overall_average, evaluator:users!episodic_evaluations_evaluator_id_fkey(name, team_id)")
-          .not("submitted_at", "is", null)
-          .not("overall_average", "is", null),
         admin.from("teams")
           .select("id, name, team_head:users!teams_team_head_id_fkey(name)"),
-        // Quality uses each project's ratings (Team Overview rule); content team members' own scores are listed too
+        // Quality uses each project's ratings (Team Overview rule), listed with exactly the scores they are made of
         getProjectRatings(),
       ]);
 
@@ -56,45 +48,22 @@ export async function GET() {
       })
     );
 
-    // One-liner scores + evaluator details per CR
+    // The scores each rating is made of (getProjectRatings), per CR: one-liner, and all its episodes
     type EvalDetail = { name: string; score: number; team?: string };
+    const detailsOf = (itemId: string): EvalDetail[] => (counted.get(itemId) ?? []).map((c) => ({
+      name: c.name,
+      score: Math.round(c.score * 10) / 10,
+      team: c.contentTeamAssessment ? "Content Team" : (c.teamId ? teamMap.get(c.teamId) || undefined : undefined),
+    }));
     const crOneLinerEvaluators = new Map<string, EvalDetail[]>();
-    for (const ef of evalForms || []) {
-      if (!crOneLinerEvaluators.has(ef.call_report_id)) crOneLinerEvaluators.set(ef.call_report_id, []);
-      const evaluator: any = Array.isArray(ef.evaluator) ? ef.evaluator[0] : ef.evaluator;
-      crOneLinerEvaluators.get(ef.call_report_id)!.push({
-        name: evaluator?.name || "Unknown",
-        score: Math.round(ef.average_score * 10) / 10,
-        team: evaluator?.team_id ? teamMap.get(evaluator.team_id) || undefined : undefined,
-      });
-    }
+    for (const cr of callReports || []) crOneLinerEvaluators.set(cr.id, detailsOf(cr.id));
 
-    // Episode count per CR + episode → CR map
-    const epToCr = new Map<string, string>();
+    // Episode count per CR, and the episodes' counted scores
     const crEpCount = new Map<string, number>();
-    for (const ep of episodes) {
-      epToCr.set(ep.id, ep.call_report_id);
-      crEpCount.set(ep.call_report_id, (crEpCount.get(ep.call_report_id) || 0) + 1);
-    }
-
-    // Episode eval scores + evaluator details per CR
     const crEpEvaluators = new Map<string, EvalDetail[]>();
-    for (const ee of epEvals || []) {
-      const crId = epToCr.get(ee.episode_id);
-      if (!crId) continue;
-      if (!crEpEvaluators.has(crId)) crEpEvaluators.set(crId, []);
-      const evaluator: any = Array.isArray(ee.evaluator) ? ee.evaluator[0] : ee.evaluator;
-      crEpEvaluators.get(crId)!.push({
-        name: evaluator?.name || "Unknown",
-        score: Math.round(ee.overall_average * 10) / 10,
-        team: evaluator?.team_id ? teamMap.get(evaluator.team_id) || undefined : undefined,
-      });
-    }
-
-    // The content department's own scores, listed like an evaluator
-    for (const a of contentTeamAssessments.values()) {
-      const list = a.itemType === "call_report" ? crOneLinerEvaluators : crEpEvaluators;
-      list.set(a.callReportId, [...(list.get(a.callReportId) ?? []), { name: a.byName, team: "Content Team", score: a.score }]);
+    for (const ep of episodes) {
+      crEpCount.set(ep.call_report_id, (crEpCount.get(ep.call_report_id) || 0) + 1);
+      crEpEvaluators.set(ep.call_report_id, [...(crEpEvaluators.get(ep.call_report_id) ?? []), ...detailsOf(ep.id)]);
     }
 
     // Collect distinct slots

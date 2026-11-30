@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 export const dynamic = "force-dynamic";
 
@@ -70,14 +71,14 @@ export async function GET(request: NextRequest) {
         .select("id, evaluator_id, submitted_at")
         .in("evaluator_id", userIds)
         .not("submitted_at", "is", null),
-      admin
+      fetchAll((f, t) => admin
         .from("episodic_evaluations")
-        .select("episode_id, evaluator_id, submitted_at"),
-      admin
+        .select("episode_id, evaluator_id, submitted_at").order("id").range(f, t)).then((data) => ({ data })),
+      fetchAll((f, t) => admin
         .from("user_sessions")
         .select("user_id, login_at, last_seen_at, logout_at, active_minutes")
         .in("user_id", userIds)
-        .order("login_at", { ascending: false }),
+        .order("login_at", { ascending: false }).order("id").range(f, t)).then((data) => ({ data })),
       admin
         .from("call_report_evaluations_with_type")
         .select("call_report_id")
