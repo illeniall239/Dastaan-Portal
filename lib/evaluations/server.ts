@@ -366,6 +366,17 @@ export async function getSegregatedEvaluations(callReportId: string, teamMemberI
     evaluations = evaluations.filter(e => memberSet.has(e.evaluator_id));
   }
 
+  // The view leaves out some columns (the email/feedback, original submission date): take every column
+  // from the table for the rows this viewer already got from the view
+  if (evaluations.length > 0) {
+    const { data: full } = await createAdminClient("all")
+      .from("evaluator_forms")
+      .select("*")
+      .in("id", evaluations.map((e) => e.id));
+    const byId = new Map((full || []).map((r: any) => [r.id, r]));
+    evaluations = evaluations.map((e) => ({ ...byId.get(e.id), ...e }));
+  }
+
   // Fetch team info for all evaluators to identify management-type teams
   const evaluatorIds = [...new Set(evaluations.map(e => e.evaluator_id))];
   const evaluatorTeamMap = await getEvaluatorTeamMap(evaluatorIds);

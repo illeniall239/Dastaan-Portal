@@ -22,6 +22,7 @@ import { BackButton } from "@/components/ui/back-button";
 import { TagInput } from "@/components/ui/tag-input";
 import { ContentRevisions } from "@/components/ui/content-revisions";
 import { RichTextEditor } from "@/components/ui/rich-text-editor";
+import { FeedbackCommunicationView } from "@/components/evaluations/feedback-communication-view";
 import { EvaluatingVersionBanner } from "@/components/ui/evaluating-version-banner";
 import {
   AlertDialog,
@@ -540,31 +541,39 @@ export function EvaluatorEvaluationForm({
 
   // Load draft on component mount
   useEffect(() => {
-    if (propExistingEvaluation) {
-      setExistingEvaluation(propExistingEvaluation);
+    // Fill the form from a saved evaluation, including its email/feedback and delay reason
+    const applyExisting = (ev: any) => {
+      setExistingEvaluation(ev);
+      setFeedbackText(ev.feedback_text || "");
+      setFeedbackAttachments(Array.isArray(ev.feedback_attachments) ? ev.feedback_attachments : []);
       setFormData((prev) => ({
         ...prev,
-        conflictOfContentScore: propExistingEvaluation.conflict_of_content_score ?? propExistingEvaluation.premise_conflict_score ?? null,
-        characterizationScore: propExistingEvaluation.characterization_score ?? propExistingEvaluation.characters_score ?? null,
-        storyProgressionScore: propExistingEvaluation.story_progression_score ?? propExistingEvaluation.storyline_plot_score ?? null,
-        whatsNextElementScore: propExistingEvaluation.whats_next_element_score ?? null,
-        overallOnelinerGradeScore: propExistingEvaluation.overall_oneliner_grade_score ?? propExistingEvaluation.overall_assessment_score ?? null,
-        conflictOfContentComment: propExistingEvaluation.conflict_of_content_comment || "",
-        characterizationComment: propExistingEvaluation.characterization_comment || "",
-        storyProgressionComment: propExistingEvaluation.story_progression_comment || "",
-        whatsNextElementComment: propExistingEvaluation.whats_next_element_comment || "",
-        overallOnelinerGradeComment: propExistingEvaluation.overall_oneliner_grade_comment || "",
-        themesOfDrama: propExistingEvaluation.themes_of_drama || [],
-        correspondingDramas: propExistingEvaluation.corresponding_dramas || [],
-        noOfTracks: propExistingEvaluation.no_of_tracks?.toString() || "",
-        closingRemarks: propExistingEvaluation.closing_remarks || "",
-        perEpPriceRange: propExistingEvaluation.per_ep_price_range || "",
-        slot: propExistingEvaluation.slot || "",
-        first2EpsRequired: !!propExistingEvaluation.first_2_eps_required,
-        decision: propExistingEvaluation.decision || "",
-        decisionNotes: propExistingEvaluation.decision_notes || "",
-        originalSubmissionDate: propExistingEvaluation.original_submission_date || "",
+        conflictOfContentScore: ev.conflict_of_content_score ?? ev.premise_conflict_score ?? null,
+        characterizationScore: ev.characterization_score ?? ev.characters_score ?? null,
+        storyProgressionScore: ev.story_progression_score ?? ev.storyline_plot_score ?? null,
+        whatsNextElementScore: ev.whats_next_element_score ?? null,
+        overallOnelinerGradeScore: ev.overall_oneliner_grade_score ?? ev.overall_assessment_score ?? null,
+        conflictOfContentComment: ev.conflict_of_content_comment || "",
+        characterizationComment: ev.characterization_comment || "",
+        storyProgressionComment: ev.story_progression_comment || "",
+        whatsNextElementComment: ev.whats_next_element_comment || "",
+        overallOnelinerGradeComment: ev.overall_oneliner_grade_comment || "",
+        themesOfDrama: ev.themes_of_drama || [],
+        correspondingDramas: ev.corresponding_dramas || [],
+        noOfTracks: ev.no_of_tracks?.toString() || "",
+        closingRemarks: ev.closing_remarks || "",
+        perEpPriceRange: ev.per_ep_price_range || "",
+        slot: ev.slot || "",
+        first2EpsRequired: !!ev.first_2_eps_required,
+        decision: ev.decision || "",
+        decisionNotes: ev.decision_notes || "",
+        delayReason: ev.delay_reason || "",
+        originalSubmissionDate: ev.original_submission_date || "",
       }));
+    };
+
+    if (propExistingEvaluation) {
+      applyExisting(propExistingEvaluation);
       return;
     }
     // Wizard mode: nothing is saved yet, so there's no evaluation or draft to load
@@ -578,32 +587,7 @@ export function EvaluatorEvaluationForm({
         const res = await fetch(`/api/evaluator/forms/by-call-report/${callReport.id}${evalQuery}`);
         if (res.ok) {
           const json = await res.json();
-          if (json.evaluation) {
-            setExistingEvaluation(json.evaluation);
-            setFormData((prev) => ({
-              ...prev,
-              conflictOfContentScore: json.evaluation.conflict_of_content_score ?? json.evaluation.premise_conflict_score ?? null,
-              characterizationScore: json.evaluation.characterization_score ?? json.evaluation.characters_score ?? null,
-              storyProgressionScore: json.evaluation.story_progression_score ?? json.evaluation.storyline_plot_score ?? null,
-              whatsNextElementScore: json.evaluation.whats_next_element_score ?? null,
-              overallOnelinerGradeScore: json.evaluation.overall_oneliner_grade_score ?? json.evaluation.overall_assessment_score ?? null,
-              conflictOfContentComment: json.evaluation.conflict_of_content_comment || "",
-              characterizationComment: json.evaluation.characterization_comment || "",
-              storyProgressionComment: json.evaluation.story_progression_comment || "",
-              whatsNextElementComment: json.evaluation.whats_next_element_comment || "",
-              overallOnelinerGradeComment: json.evaluation.overall_oneliner_grade_comment || "",
-              themesOfDrama: json.evaluation.themes_of_drama || [],
-              correspondingDramas: json.evaluation.corresponding_dramas || [],
-              noOfTracks: json.evaluation.no_of_tracks?.toString() || "",
-              closingRemarks: json.evaluation.closing_remarks || "",
-              perEpPriceRange: json.evaluation.per_ep_price_range || "",
-              slot: json.evaluation.slot || "",
-              first2EpsRequired: !!json.evaluation.first_2_eps_required,
-              decision: json.evaluation.decision || "",
-              decisionNotes: json.evaluation.decision_notes || "",
-              originalSubmissionDate: json.evaluation.original_submission_date || "",
-            }));
-          }
+          if (json.evaluation) applyExisting(json.evaluation);
         }
       } catch (e) {
         // ignore
@@ -831,6 +815,11 @@ export function EvaluatorEvaluationForm({
         </div>
 
         {/* Feedback Communication */}
+        {isReadOnly && (
+          <div className="pointer-events-auto">
+            <FeedbackCommunicationView text={feedbackText} attachments={feedbackAttachments} />
+          </div>
+        )}
         {!isReadOnly && (
           <Card className="p-4 border border-gray-200">
             <div className="space-y-4">
@@ -1024,7 +1013,7 @@ export function EvaluatorEvaluationForm({
         </div>
 
         {/* Late Evaluation Warning & Delay Reason */}
-        {isEvaluationLate && (
+        {(isReadOnly ? !!formData.delayReason : isEvaluationLate) && (
           <Card className="p-4 border-2 border-amber-300 bg-amber-50">
             <div className="space-y-4">
               <div className="flex items-start gap-3">
