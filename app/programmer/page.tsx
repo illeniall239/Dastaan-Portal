@@ -74,22 +74,14 @@ async function DashboardContent({ userId, userRole, teamId, teamType }: { userId
   // only the evaluation cards stay their own team's (Programming's evaluations are listed separately)
   const isRestrictedProgrammer = userRole === "programmer" && teamType === "management";
 
-  // Resolve team members + content-dev exclusion list in parallel (only if needed)
+  // Content Development's members (for their own team's cards)
   let teamMemberIds: string[] = [userId];
-  let contentDevUserIds: string[] = [];
-
   if (isRestrictedProgrammer && teamId) {
     const { data: members } = await adminClient
       .from("users")
       .select("id")
       .eq("team_id", teamId);
     teamMemberIds = (members || []).map((m: any) => m.id);
-  } else if (userRole === "programmer") {
-    const { data: mgmtTeams } = await adminClient.from("teams").select("id").eq("team_type", "management");
-    if (mgmtTeams && mgmtTeams.length > 0) {
-      const { data: cdUsers } = await adminClient.from("users").select("id").in("team_id", mgmtTeams.map((t: any) => t.id));
-      contentDevUserIds = (cdUsers || []).map((u: any) => u.id);
-    }
   }
 
   // Fetch ALL data in parallel
@@ -108,14 +100,11 @@ async function DashboardContent({ userId, userRole, teamId, teamType }: { userId
             .select("id", { count: "exact", head: true })
             .in("evaluator_id", teamMemberIds);
         }
-        let q = adminClient
+        // The Programming team, head (Salman) included, as the episode card counts it
+        return adminClient
           .from("evaluator_forms")
-          .select(`id, evaluator:users!evaluator_id!inner(role)`, { count: "exact", head: true })
-          .eq("evaluator.role", "programmer");
-        if (contentDevUserIds.length > 0) {
-          q = q.not("evaluator_id", "in", `(${contentDevUserIds.join(",")})`);
-        }
-        return q;
+          .select("id", { count: "exact", head: true })
+          .in("evaluator_id", [...(await getProgrammingTeamMemberIds(adminClient))]);
       })(),
       // Total episodes across all projects
       adminClient
@@ -129,14 +118,10 @@ async function DashboardContent({ userId, userRole, teamId, teamType }: { userId
             .select("submitted_at, call_report_id")
             .in("evaluator_id", teamMemberIds);
         }
-        let q = adminClient
+        return adminClient
           .from("evaluator_forms")
-          .select("submitted_at, call_report_id, evaluator:users!evaluator_id!inner(role)")
-          .eq("evaluator.role", "programmer");
-        if (contentDevUserIds.length > 0) {
-          q = q.not("evaluator_id", "in", `(${contentDevUserIds.join(",")})`);
-        }
-        return q;
+          .select("submitted_at, call_report_id")
+          .in("evaluator_id", [...(await getProgrammingTeamMemberIds(adminClient))]);
       })(),
       // The team's evaluated episode versions (head included), as the Evaluated tab lists them
       (async () => {
@@ -192,12 +177,9 @@ async function DashboardContent({ userId, userRole, teamId, teamType }: { userId
           ),
           evaluator:users!evaluator_id!inner (name, role)
         `)
-        .eq("evaluator.role", "programmer")
+        .in("evaluator_id", [...(await getProgrammingTeamMemberIds(adminClient))])
         .order("created_at", { ascending: false })
         .limit(5);
-      if (contentDevUserIds.length > 0) {
-        q = q.not("evaluator_id", "in", `(${contentDevUserIds.join(",")})`);
-      }
       return q;
     })(),
 
