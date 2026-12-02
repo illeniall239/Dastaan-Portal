@@ -499,7 +499,7 @@ export function PendingByPerson() {
     return (
       <Card>
         <CardContent className="py-8 text-center text-sm text-muted-foreground">
-          No pending evaluations found.
+          No evaluations found.
         </CardContent>
       </Card>
     );

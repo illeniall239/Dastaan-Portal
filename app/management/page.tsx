@@ -141,7 +141,7 @@ export default async function ManagementDashboard({
         </Suspense>
       </ErrorBoundary>
 
-      <ErrorBoundary fallback={<SectionErrorFallback title="Pending Evaluations" />}>
+      <ErrorBoundary fallback={<SectionErrorFallback title="Evaluations" />}>
         <Suspense fallback={<ChartSkeleton />}>
           <PendingByPersonSection />
         </Suspense>

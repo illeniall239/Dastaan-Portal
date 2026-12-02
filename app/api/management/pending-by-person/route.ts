@@ -289,17 +289,16 @@ export async function GET(request: NextRequest) {
       const relevantEps = allEps.filter((ep) => relevantCrIds.has(ep.call_report_id));
       const pendingEps = relevantEps.filter((ep) => !myEpEvals.has(ep.id));
 
-      if (pendingCrs.length > 0 || pendingEps.length > 0) {
-        results.push({
-          userId: ev.id,
-          name: ev.name,
-          role: ev.role,
-          pendingOneLiners: pendingCrs.length,
-          pendingEpisodes: pendingEps.length,
-          totalOneLiners: relevantCrs.length,
-          totalEpisodes: relevantEps.length,
-        });
-      }
+      // Everyone is listed, including heads with nothing pending
+      results.push({
+        userId: ev.id,
+        name: ev.name,
+        role: ev.role,
+        pendingOneLiners: pendingCrs.length,
+        pendingEpisodes: pendingEps.length,
+        totalOneLiners: relevantCrs.length,
+        totalEpisodes: relevantEps.length,
+      });
     }
 
     results.sort((a, b) => (b.pendingOneLiners + b.pendingEpisodes) - (a.pendingOneLiners + a.pendingEpisodes));
