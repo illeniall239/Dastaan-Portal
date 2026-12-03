@@ -186,10 +186,13 @@ export function EpisodicEvaluationForm({
   // Calculated values
   const pagesScore = noOfPages == null ? null : calculatePagesScore(noOfPages);
   const scenesScore = noOfScenes == null ? null : calculateScenesScore(noOfScenes);
-  // The score used: the average of all 9 criteria when every one is filled, otherwise the Overall Grade
+  // The score used: the Overall Grade. Only evaluations from before the Overall Grade rule are still scored as the
+  // average of the 9 criteria (their stored score differs from their grade); the database does the same.
   const allScores = [conflictScore, characterizationScore, progressionScore, mainEventScore, smallEventScore,
     dragnessScore, freezesScore, whatsNextScore, overallAssessmentScore];
-  const overallAverage: number | null = allScores.every((v) => v != null)
+  const scoredByCriteria = existingEvaluation != null && existingEvaluation.overall_average != null
+    && Number(existingEvaluation.overall_average) !== Number(existingEvaluation.overall_assessment_score);
+  const overallAverage: number | null = scoredByCriteria && allScores.every((v) => v != null)
     ? calculateOverallAverage({
         conflict: conflictScore!,
         characterization: characterizationScore!,
