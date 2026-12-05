@@ -3,7 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { formatTeamDisplayName, getTeamDisplayLabel } from "@/lib/management/team-display";
 import { requireApiAuth } from "@/lib/api/auth";
 import { fetchAll } from "@/lib/supabase/fetch-all";
-import { countVersions } from "@/lib/evaluations/team-versions";
+import { countEpisodes } from "@/lib/evaluations/team-versions";
 
 export const dynamic = "force-dynamic";
 
@@ -262,7 +262,7 @@ export async function GET(request: NextRequest) {
         one_liners: members.reduce((s, m) => s + m.one_liners, 0),
         episodes_logged: members.reduce((s, m) => s + m.episodes_logged, 0),
         // Team total: one per episode version (two teammates grading the same version count once)
-        episodes_evaluated: countVersions(members.flatMap((m) => epsEvalRowsByUser[m.user_id] || [])),
+        episodes_evaluated: countEpisodes(members.flatMap((m) => epsEvalRowsByUser[m.user_id] || [])),
         pending_eps_evals: members.reduce((s, m) => s + m.pending_eps_evals, 0),
         online_count: onlineCount,
         last_activity: lastTeamAct,

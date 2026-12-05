@@ -26,7 +26,7 @@ import { getProductionMetrics } from "@/lib/production-metrics/server";
 import { TeamBadge } from "@/components/shared/team-badge";
 import { fetchAll } from "@/lib/supabase/fetch-all";
 import { getProgrammingTeamMemberIds } from "@/lib/management/programming-team";
-import { countVersions } from "@/lib/evaluations/team-versions";
+import { countEpisodes } from "@/lib/evaluations/team-versions";
 
 // Add Next.js caching - revalidate every 5 minutes (300 seconds)
 export const revalidate = 300;
@@ -207,13 +207,14 @@ async function DashboardContent({ userId, userRole, teamId, teamType }: { userId
 
   // One-liner breakdown
   const oneLinerData = (oneLinerBreakdownRes.data || []) as any[];
-  const oneLinersEvaluated = oneLinerData.filter((e: any) => e.submitted_at).length;
+  // One-liners evaluated by the team (each project once), as the management Evaluations card counts them
+  const oneLinersEvaluated = new Set(oneLinerData.filter((e: any) => e.submitted_at).map((e: any) => e.call_report_id)).size;
   const oneLinersPending = oneLinerData.filter((e: any) => !e.submitted_at).length;
   const uniqueOneLinersUploaded = new Set(oneLinerData.map((e: any) => e.call_report_id)).size;
 
   // Episode evaluation breakdown
-  // One per team per version: a version graded by two teammates counts once
-  const episodesEvaluated = countVersions((epEvalBreakdownRes.data || []) as any[]);
+  // Episodes the team evaluated (any version, each episode once), as the management Evaluations card counts them
+  const episodesEvaluated = countEpisodes((epEvalBreakdownRes.data || []) as any[]);
 
   // Process recent call reports
   const processedReports = (recentCallReports.data || []).map((report: any) => {

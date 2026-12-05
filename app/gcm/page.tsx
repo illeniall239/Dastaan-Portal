@@ -26,7 +26,7 @@ import { TeamBadge } from "@/components/shared/team-badge";
 import { SlotDistributionChart, GenreDistributionChart, ContentTypeChart } from "@/components/evaluator/score-distribution-chart";
 import { ScoreTrendChart } from "@/components/evaluator/score-trend-chart";
 import { fetchAll } from "@/lib/supabase/fetch-all";
-import { countTeamVersions } from "@/lib/evaluations/team-versions";
+import { countTeamEpisodes } from "@/lib/evaluations/team-versions";
 
 // Add Next.js caching - revalidate every 5 minutes (300 seconds)
 export const revalidate = 300;
@@ -125,7 +125,7 @@ async function DashboardContent({ userId, userRole, teamId }: { userId: string; 
             .not("submitted_at", "is", null)
             .is("cross_team_share_id", null)
             .is("episode.archived_at", null)
-            .order("id").range(f, t)).then((rows) => ({ count: countTeamVersions(rows.map((r) => ({ ...r, team_id: r.evaluator?.team_id ?? null }))) }));
+            .order("id").range(f, t)).then((rows) => ({ count: countTeamEpisodes(rows.map((r) => ({ ...r, team_id: r.evaluator?.team_id ?? null }))) }));
         }
         return adminClient
           .from("episodic_evaluations")

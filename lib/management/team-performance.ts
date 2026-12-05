@@ -5,7 +5,7 @@ import type { TeamPerformance, TeamType } from "@/types";
 import { cachedQuery, CacheTags } from "@/lib/cache/request-cache";
 import { PKT_TIME_ZONE } from "@/lib/utils/format-date";
 import { fetchAll } from "@/lib/supabase/fetch-all";
-import { countVersions } from "@/lib/evaluations/team-versions";
+import { countEpisodes } from "@/lib/evaluations/team-versions";
 
 /**
  * Team Performance Analytics Library
@@ -301,7 +301,7 @@ export async function getAllTeamPerformanceCached(): Promise<TeamPerformanceExte
       return (data || []).map((t) => ({
         ...t,
         episodes_received: epsByTeam[t.team_id] || 0,
-        episodic_evaluations: countVersions(versionsByTeam[t.team_id] || []),
+        episodic_evaluations: countEpisodes(versionsByTeam[t.team_id] || []),
       }));
     },
     ['all-team-performance'],
