@@ -35,6 +35,7 @@ import { RevisionEvaluateList } from "@/components/episodes/revision-evaluate-li
 import { EpisodeRevisions } from "@/components/episodes/episode-revisions";
 import { EvaluatedList } from "@/components/episodes/evaluated-list";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import Link from "next/link";
 
 
@@ -56,9 +57,82 @@ interface ProjectGroup {
 }
 
 
+// Group episodes by project (call_report or story)
+function groupEpisodesByProject(episodeList: EpisodeWithDetails[], evaluationStatus: EvaluationStatus): ProjectGroup[] {
+  const projectsMap = new Map<string, ProjectGroup>();
+
+  episodeList.forEach((ep) => {
+    let projectId: string;
+    let projectName: string;
+    let projectType: "call_report" | "story";
+    let writerName: string | undefined;
+    let projectStatus: string | undefined;
+    let sourceId: string | undefined;
+
+    if (ep.call_report_id && ep.call_report) {
+      projectId = `call_report_${ep.call_report_id}`;
+      projectName = ep.call_report.working_title;
+      // Support multiple writers - use writer_names array if available, fallback to single writer_name
+      const callReport = ep.call_report as any; // Type assertion for writer_names field
+      writerName = callReport.writer_names && callReport.writer_names.length > 0
+        ? callReport.writer_names.join(", ")
+        : ep.call_report.writer_name;
+      projectType = "call_report";
+      sourceId = ep.call_report_id;
+    } else if (ep.story_id && ep.story) {
+      projectId = `story_${ep.story_id}`;
+      projectName = ep.story.title;
+      projectStatus = ep.story.status;
+      projectType = "story";
+      sourceId = ep.story_id;
+    } else {
+      projectId = `episode_${ep.id}`;
+      projectName = ep.title || "Untitled Episode";
+      projectType = "call_report";
+      sourceId = ep.call_report_id || undefined;
+    }
+
+    if (!projectsMap.has(projectId)) {
+      projectsMap.set(projectId, {
+        projectId,
+        projectName,
+        projectType,
+        writerName,
+        projectStatus,
+        episodes: [],
+        archivedEpisodes: [],
+        evaluatedCount: 0,
+        totalCount: 0,
+        sourceId,
+      });
+    }
+
+    const group = projectsMap.get(projectId)!;
+    if (ep.archived_at) {
+      group.archivedEpisodes.push(ep);
+    } else {
+      group.episodes.push(ep);
+      group.totalCount++;
+    }
+    if (evaluationStatus[ep.id]) group.evaluatedCount++;
+  });
+
+  projectsMap.forEach((group) => {
+    group.episodes.sort(
+      (a, b) => (a.episode_number ?? 0) - (b.episode_number ?? 0)
+    );
+    group.archivedEpisodes.sort(
+      (a, b) => (a.episode_number ?? 0) - (b.episode_number ?? 0)
+    );
+  });
+
+  return Array.from(projectsMap.values()).sort((a, b) => a.projectName.localeCompare(b.projectName));
+}
+
 export default function ProgrammerEpisodesPage() {
   const router = useRouter();
-  const supabase = createClient();
+  // One client for the page's lifetime, so the callbacks and effects that use it stay stable
+  const [supabase] = useState(() => createClient());
 
   // Episodes list state
   const [view, setView] = useState("scripts");
@@ -83,6 +157,11 @@ export default function ProgrammerEpisodesPage() {
 
   const realtimeVersion = useRealtimeRefresh(["episode_revisions", "episodes"]);
 
+  // Team head filter: "all", or the head whose teams' projects are listed
+  const [teamHead, setTeamHead] = useState("all");
+  const [teamHeads, setTeamHeads] = useState<{ id: string; name: string }[]>([]);
+  const teamHeadRef = useRef("all");
+
   // AbortController ref for cancelling in-flight requests
   const episodesAbortRef = useRef<AbortController | null>(null);
   const fetchEpisodesAndStatus = useCallback(async (page: number = 1, append: boolean = false, search: string = "") => {
@@ -98,7 +177,16 @@ export default function ProgrammerEpisodesPage() {
     }
 
     try {
-      // Fetch user info first
+      // Fetch episodes with project-based pagination (20 projects at a time, all their episodes);
+      // the request starts right away, while the viewer's role and team are looked up alongside it
+      const searchParam = search ? `&search=${encodeURIComponent(search)}` : "";
+      const headParam = teamHeadRef.current !== "all" ? `&team_head=${encodeURIComponent(teamHeadRef.current)}` : "";
+      const responsePromise = fetch(
+        `/api/episodes?group_by_project=true&project_limit=20&project_page=${page}&include_evaluation_status=true&include_archived=true${searchParam}${headParam}&_t=${Date.now()}`,
+        { cache: 'no-store', signal: controller.signal }
+      );
+      responsePromise.catch(() => {}); // handled where it's awaited below
+
       const { data: { user } } = await supabase.auth.getUser();
       if (!user || controller.signal.aborted) return;
 
@@ -125,12 +213,7 @@ export default function ProgrammerEpisodesPage() {
         }
       }
 
-      // Fetch episodes with project-based pagination (20 projects at a time, all their episodes)
-      const searchParam = search ? `&search=${encodeURIComponent(search)}` : "";
-      const response = await fetch(
-        `/api/episodes?group_by_project=true&project_limit=20&project_page=${page}&include_evaluation_status=true&include_archived=true${searchParam}&_t=${Date.now()}`,
-        { cache: 'no-store', signal: controller.signal }
-      );
+      const response = await responsePromise;
       const data = await response.json();
 
       if (!response.ok) {
@@ -172,7 +255,7 @@ export default function ProgrammerEpisodesPage() {
         setLoadingMore(false);
       }
     }
-  }, []);
+  }, [supabase]);
 
   // Load more projects
   const loadMoreProjects = useCallback(() => {
@@ -207,8 +290,30 @@ export default function ProgrammerEpisodesPage() {
     if (prevSearchRef.current === debouncedSearchTerm) return;
     prevSearchRef.current = debouncedSearchTerm;
     fetchEpisodesAndStatus(1, false, debouncedSearchTerm);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debouncedSearchTerm]);
+  }, [debouncedSearchTerm, fetchEpisodesAndStatus]);
+
+  // Team heads whose teams have projects, for the filter
+  useEffect(() => {
+    (async () => {
+      const [{ data: teams }, { data: reports }] = await Promise.all([
+        supabase.from("teams").select("id, team_head_id, head:users!team_head_id(name)").not("team_head_id", "is", null),
+        supabase.from("call_reports").select("team_id").eq("meeting_type", "call_report").is("archived_at", null),
+      ]);
+      const withProjects = new Set((reports || []).map((r: any) => r.team_id));
+      const heads = new Map<string, string>();
+      for (const t of (teams || []) as any[]) {
+        const head = Array.isArray(t.head) ? t.head[0] : t.head;
+        if (withProjects.has(t.id) && head?.name) heads.set(t.team_head_id, head.name);
+      }
+      setTeamHeads([...heads].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)));
+    })();
+  }, [supabase]);
+
+  const changeTeamHead = (value: string) => {
+    setTeamHead(value);
+    teamHeadRef.current = value;
+    fetchEpisodesAndStatus(1, false, debouncedSearchTerm);
+  };
 
 
   const handleDownload = async (episode: EpisodeWithDetails) => {
@@ -246,81 +351,9 @@ export default function ProgrammerEpisodesPage() {
   // Episodes are already filtered server-side when search is active
   const filteredEpisodes = episodes;
 
-  // Group episodes by project (call_report or story)
-  const groupEpisodesByProject = (episodeList: EpisodeWithDetails[]): ProjectGroup[] => {
-    const projectsMap = new Map<string, ProjectGroup>();
-
-    episodeList.forEach((ep) => {
-      let projectId: string;
-      let projectName: string;
-      let projectType: "call_report" | "story";
-      let writerName: string | undefined;
-      let projectStatus: string | undefined;
-      let sourceId: string | undefined;
-
-      if (ep.call_report_id && ep.call_report) {
-        projectId = `call_report_${ep.call_report_id}`;
-        projectName = ep.call_report.working_title;
-        // Support multiple writers - use writer_names array if available, fallback to single writer_name
-        const callReport = ep.call_report as any; // Type assertion for writer_names field
-        writerName = callReport.writer_names && callReport.writer_names.length > 0
-          ? callReport.writer_names.join(", ")
-          : ep.call_report.writer_name;
-        projectType = "call_report";
-        sourceId = ep.call_report_id;
-      } else if (ep.story_id && ep.story) {
-        projectId = `story_${ep.story_id}`;
-        projectName = ep.story.title;
-        projectStatus = ep.story.status;
-        projectType = "story";
-        sourceId = ep.story_id;
-      } else {
-        projectId = `episode_${ep.id}`;
-        projectName = ep.title || "Untitled Episode";
-        projectType = "call_report";
-        sourceId = ep.call_report_id || undefined;
-      }
-
-      if (!projectsMap.has(projectId)) {
-        projectsMap.set(projectId, {
-          projectId,
-          projectName,
-          projectType,
-          writerName,
-          projectStatus,
-          episodes: [],
-          archivedEpisodes: [],
-          evaluatedCount: 0,
-          totalCount: 0,
-          sourceId,
-        });
-      }
-
-      const group = projectsMap.get(projectId)!;
-      if (ep.archived_at) {
-        group.archivedEpisodes.push(ep);
-      } else {
-        group.episodes.push(ep);
-        group.totalCount++;
-      }
-      if (evaluationStatus[ep.id]) group.evaluatedCount++;
-    });
-
-    projectsMap.forEach((group) => {
-      group.episodes.sort(
-        (a, b) => (a.episode_number ?? 0) - (b.episode_number ?? 0)
-      );
-      group.archivedEpisodes.sort(
-        (a, b) => (a.episode_number ?? 0) - (b.episode_number ?? 0)
-      );
-    });
-
-    return Array.from(projectsMap.values()).sort((a, b) => a.projectName.localeCompare(b.projectName));
-  };
-
   // Memoize grouping operation to avoid re-grouping on every render
   const projects = useMemo(
-    () => groupEpisodesByProject(filteredEpisodes),
+    () => groupEpisodesByProject(filteredEpisodes, evaluationStatus),
     [filteredEpisodes, evaluationStatus]
   );
 
@@ -368,15 +401,28 @@ export default function ProgrammerEpisodesPage() {
         <EvaluatedList basePath="/programmer/episodes" />
       ) : (
       <div className="space-y-6">
-          {/* Search */}
-          <div className="relative max-w-md">
-            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
-            <Input
-              placeholder="Search episodes..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="pl-10"
-            />
+          {/* Search + team head filter */}
+          <div className="flex flex-col sm:flex-row gap-3">
+            <div className="relative max-w-md flex-1">
+              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
+              <Input
+                placeholder="Search episodes..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="pl-10"
+              />
+            </div>
+            <Select value={teamHead} onValueChange={changeTeamHead}>
+              <SelectTrigger className="sm:w-56" aria-label="Team head">
+                <SelectValue placeholder="All team heads" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All team heads</SelectItem>
+                {teamHeads.map((h) => (
+                  <SelectItem key={h.id} value={h.id}>{h.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
 
           {/* Episodes Table */}
@@ -391,7 +437,7 @@ export default function ProgrammerEpisodesPage() {
               <FileText className="mx-auto h-10 w-10 sm:h-12 sm:w-12 text-gray-400 mb-3 sm:mb-4" />
               <h3 className="text-base sm:text-lg font-semibold mb-2">No episodes found</h3>
               <p className="text-muted-foreground text-sm sm:text-base mb-3 sm:mb-4 px-3">
-                {searchTerm
+                {searchTerm || teamHead !== "all"
                   ? "No episodes match your search criteria"
                   : "Get started by logging your first episode"}
               </p>

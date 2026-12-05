@@ -435,6 +435,7 @@ export async function GET(request: NextRequest) {
     const projectLimit = Math.min(50, Math.max(1, parseInt(searchParams.get("project_limit") || "20", 10)));
     const projectPage = Math.max(1, parseInt(searchParams.get("project_page") || "1", 10));
     const searchTerm = searchParams.get("search")?.trim() || "";
+    const teamHeadId = searchParams.get("team_head")?.trim() || "";
 
     interface EpisodeData {
       id: string;
@@ -484,45 +485,15 @@ export async function GET(request: NextRequest) {
     if (groupByProject && !filters.call_report_id && !filters.story_id) {
       // Project-based pagination: fetch projects first, then all episodes for those projects
 
-      // Step 1: Get distinct call_report_ids with pagination
+      // Step 1: the projects, in order of their most recent episode (also gives the project count)
       const projectOffset = (projectPage - 1) * projectLimit;
 
-      // Get total count of distinct projects with team filtering
-      let allProjectsQuery = supabase
-        .from("episodes")
-        .select(`
-          call_report_id,
-          call_report:call_reports!inner(team_id)
-        `)
-        .not("call_report_id", "is", null)
-        .or(currentFilter);
-
-      if (!includeArchived) {
-        allProjectsQuery = allProjectsQuery.is("archived_at", null);
+      // Team head filter: only the projects of the teams this person heads (narrows the read below)
+      let headTeamIds: string[] | null = null;
+      if (teamHeadId) {
+        const { data: headed } = await createAdminClient().from("teams").select("id").eq("team_head_id", teamHeadId);
+        headTeamIds = (headed || []).map((t: { id: string }) => t.id);
       }
-
-      // TEAM ISOLATION: Filter through call_reports.team_id
-      if (!hasGlobalAccess && userData.team_id) {
-        allProjectsQuery = allProjectsQuery.eq("call_report.team_id", userData.team_id);
-      }
-
-      // Paged: all current episodes exceed PostgREST's 1,000-row cap
-      const orderedAllProjects = allProjectsQuery.order("id");
-      const { data: allProjectIds, error: countError } = await fetchAll<any>((f, t) => orderedAllProjects.range(f, t))
-        .then((data) => ({ data, error: null }), (error) => ({ data: null, error }));
-
-      if (countError) {
-        logger.error(`Error counting projects: ${countError.message}`);
-        return handleDatabaseError(countError, "counting projects");
-      }
-
-      interface ProjectIdEntry {
-        call_report_id: string | null;
-      }
-
-      // Get unique project IDs
-      const uniqueProjectIds = [...new Set((allProjectIds || []).map((e: ProjectIdEntry) => e.call_report_id).filter((id): id is string => id !== null))];
-      totalProjects = uniqueProjectIds.length;
 
       // Get paginated project IDs (we need to sort them somehow - by most recent episode)
       let paginatedProjectsQuery = supabase
@@ -543,6 +514,9 @@ export async function GET(request: NextRequest) {
       // TEAM ISOLATION: Filter through call_reports.team_id
       if (!hasGlobalAccess && userData.team_id) {
         paginatedProjectsQuery = paginatedProjectsQuery.eq("call_report.team_id", userData.team_id);
+      }
+      if (headTeamIds) {
+        paginatedProjectsQuery = paginatedProjectsQuery.in("call_report.team_id", headTeamIds.length ? headTeamIds : ["00000000-0000-0000-0000-000000000000"]);
       }
 
       const orderedPaginatedProjects = paginatedProjectsQuery.order("id");
