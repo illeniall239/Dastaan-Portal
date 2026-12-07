@@ -24,7 +24,14 @@ export async function PATCH(
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
   const body = await request.json();
-  const { deadline, onAirDate } = body as { deadline?: string | null; onAirDate?: string | null };
+  const { deadline, onAirDate, agreementDate } = body as { deadline?: string | null; onAirDate?: string | null; agreementDate?: string | null };
+  // Agreement Date is filled in by the Programming side only; management sees it read-only
+  if ("agreementDate" in body && !["programmer", "admin"].includes(profile.role)) {
+    return NextResponse.json({ error: "Only the Programming team can set the agreement date" }, { status: 403 });
+  }
+  if ("agreementDate" in body && agreementDate !== null && !/^\d{4}-\d{2}-\d{2}$/.test(String(agreementDate))) {
+    return NextResponse.json({ error: "agreementDate must be a date (YYYY-MM-DD) or null" }, { status: 400 });
+  }
 
   const admin = createAdminClient();
 
@@ -54,6 +61,15 @@ export async function PATCH(
       .from("call_reports")
       .update({ aired_date: onAirDate ?? null })
       .eq("id", callReportId);
+  }
+
+  // Update agreementDate → call_reports.agreement_date (typed in on the Content Aging sheet)
+  if ("agreementDate" in body) {
+    const { error } = await admin
+      .from("call_reports")
+      .update({ agreement_date: agreementDate ?? null })
+      .eq("id", callReportId);
+    if (error) return NextResponse.json({ error: "Failed to save the agreement date" }, { status: 500 });
   }
 
   return NextResponse.json({ ok: true });

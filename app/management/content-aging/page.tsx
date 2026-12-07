@@ -78,6 +78,7 @@ interface Project {
   /** The project's rating (Team Overview rule) */
   rating: number | null;
   episodesRating: number | null;
+  loggedOn: string | null;
   agreementDate: string | null;
   perEpAmount: number | null;
   paymentStructure: string | null;
@@ -674,7 +675,7 @@ export default function ContentAgingPage() {
     const oneLinerHeaders = visibleOneLinerAssessors.map((a) => `${a.name} (One-Liner)`);
 
     const headers = [
-      "Sr", "Title", "Writer", "Agreement Date", "Slot",
+      "Sr", "Title", "Writer", "Logged On", "Agreement Date", "Slot",
       ...evalHeaders,
       "Total EPS", "EPS REQ", "EPS Received", "Phase",
       "Deadline", "Project On Air",
@@ -689,6 +690,7 @@ export default function ContentAgingPage() {
       i + 1,
       p.workingTitle,
       p.writerName ?? "",
+      fmt(p.loggedOn),
       fmt(p.agreementDate),
       p.slot ?? "",
       ...visibleEvaluators.flatMap((e) => {
@@ -883,7 +885,7 @@ export default function ContentAgingPage() {
 
   // Total dynamic cols for minWidth calculation
   const dynamicCols = monthGroups.reduce((s, mg) => s + mg.weeks.length + 1, 0);
-  const minWidth = STICKY_TOTAL + 1230 + visibleEvaluators.length * 160 + visibleOneLinerAssessors.length * 90 + dynamicCols * 60;
+  const minWidth = STICKY_TOTAL + 1350 + visibleEvaluators.length * 160 + visibleOneLinerAssessors.length * 90 + dynamicCols * 60;
 
   return (
     <div className="flex flex-col overflow-hidden" style={{ height: 'calc(100vh - 4rem)' }}>
@@ -1176,7 +1178,7 @@ export default function ContentAgingPage() {
                 <Th width={W_TITLE} rowSpan={3}>Title</Th>
                 <Th width={W_WRITER} rowSpan={3}>Writer</Th>
                 {/* Agreement & Slot spans rows 1+2 so sub-cols land in row 3 */}
-                <th colSpan={4} rowSpan={2} className="px-3 py-1.5 text-xs font-semibold text-center border-b border-r border-border bg-slate-100 text-slate-600 uppercase tracking-wide">
+                <th colSpan={5} rowSpan={2} className="px-3 py-1.5 text-xs font-semibold text-center border-b border-r border-border bg-slate-100 text-slate-600 uppercase tracking-wide">
                   Agreement &amp; Slot
                 </th>
                 {/* Evaluator role groups */}
@@ -1238,7 +1240,8 @@ export default function ContentAgingPage() {
               {/* Row 3: column sub-headers */}
               <tr className="bg-muted/60 text-left">
                 {/* Agreement & Slot sub-cols */}
-                <Th width={110}>Agreement Date</Th>
+                <Th width={110}>Logged On</Th>
+                <Th width={120}>Agreement Date</Th>
                 <Th width={90}>Slot</Th>
                 <Th width={120}>Team Head</Th>
                 <Th width={100}>On Air Date</Th>
@@ -1299,7 +1302,8 @@ export default function ContentAgingPage() {
                   </Td>
 
                   {/* Agreement & Slot */}
-                  <Td width={110}>{fmt(project.agreementDate)}</Td>
+                  <Td width={110}>{fmt(project.loggedOn)}</Td>
+                  <Td width={120}>{fmt(project.agreementDate)}</Td>
                   <Td width={90}>{project.slot ?? "—"}</Td>
                   <Td width={120} className="text-xs text-muted-foreground">{project.teamHeadName ?? "—"}</Td>
                   <Td width={100}>{fmt(project.onAirDate)}</Td>

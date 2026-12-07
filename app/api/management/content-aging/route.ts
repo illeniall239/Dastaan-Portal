@@ -107,7 +107,7 @@ export async function GET(request: NextRequest) {
       .from("call_reports")
       .select(`
         id, working_title, writer_name, target_slot, total_episodes,
-        aired_date, meeting_date, created_at, team_id, average_initial_assessment,
+        aired_date, meeting_date, agreement_date, created_at, team_id, average_initial_assessment,
         team:teams!call_reports_team_id_fkey(
           id, name,
           head:users!teams_team_head_id_fkey(id, name, email)
@@ -432,7 +432,8 @@ export async function GET(request: NextRequest) {
         // The project's rating (Team Overview rule), one-liner and episodes
         rating: overall.get(cr.id)?.oneLiner?.score ?? null,
         episodesRating: overall.get(cr.id)?.episodes?.score ?? null,
-        agreementDate: neg?.project_start_date || cr.meeting_date || null,
+        loggedOn: cr.meeting_date || null,            // the day the one-liner was logged
+        agreementDate: cr.agreement_date || null,     // filled in by hand on the sheet
         perEpAmount: neg?.agreed_price || neg?.proposed_price || null,
         paymentStructure: neg?.payment_structure || null,
         firstEpDate: firstEpDate?.toISOString() || null,
