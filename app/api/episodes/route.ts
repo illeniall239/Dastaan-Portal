@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { logger } from "@/lib/logger";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { getProgrammingTeamMemberIds } from "@/lib/management/programming-team";
 import { createMultipleEpisodesSchema, episodesQuerySchema } from "@/lib/validations/episodes";
 import { withApiPerf, applyRateLimit, addRateLimitHeaders, withCors } from "@/lib/api-middleware";
 import { RateLimitPresets } from "@/lib/rate-limit-redis";
@@ -665,137 +664,65 @@ export async function GET(request: NextRequest) {
       count = result.count;
     }
 
-    // Fetch evaluation status if requested (single batch query instead of N+1)
-    let evaluationStatusMap: Record<string, { evaluated: boolean; evaluatedByName?: string }> = {};
-    if (includeEvaluationStatus && episodes && episodes.length > 0) {
-      const episodeIds = episodes.map((ep) => ep.id);
+    // Evaluation status and revisions for the listed episodes. Every lookup below is independent, so they all
+    // run at once (one round trip of waiting instead of one per query).
+    const evaluationStatusMap: Record<string, { evaluated: boolean; evaluatedByName?: string }> = {};
+    const revisionCountMap: Record<string, number> = {};
+    const latestRevisionMap: Record<string, { attachment_url: string | null; attachment_name: string | null; attachment_type: string | null; revision_number: number; initial_assessment: number | null; assessed_by_name: string | null }> = {};
+    const episodeIds = (episodes || []).map((ep) => ep.id);
+    const sharedEvaluations = includeEvaluationStatus && (userData.role === "programmer" || userData.role === "management");
 
-      if (userData.role === "programmer" || userData.role === "management") {
-        // Check if user is on a management-type team (team-isolated evaluations)
-        let isManagementTeam = false;
-        let teamMemberIds: string[] = [];
-        const mgmtTeamUserIds = new Set<string>();
+    if (episodeIds.length > 0) {
+      const admin = createAdminClient();
+      const [teamsRes, usersRes, evalsRes, revisionsRes] = await Promise.all([
+        // Teams and their members: which team the viewer is on, management-team members, Programming Team members
+        sharedEvaluations ? admin.from("teams").select("id, team_type") : null,
+        sharedEvaluations ? admin.from("users").select("id, team_id") : null,
+        !includeEvaluationStatus ? null
+          : sharedEvaluations
+            ? supabase.from("episodic_evaluations").select("episode_id, evaluator_id, evaluator:users!evaluator_id(name, role)").in("episode_id", episodeIds)
+            : supabase.from("episodic_evaluations").select("episode_id").eq("evaluator_id", user.id).in("episode_id", episodeIds),
+        supabase
+          .from("episode_revisions")
+          .select("episode_id, attachment_url, attachment_name, attachment_type, revision_number, initial_assessment, assessor:users!assessed_by(name)")
+          .in("episode_id", episodeIds)
+          .order("revision_number", { ascending: false }),
+      ]);
 
-        if (userData.team_id) {
-          const { data: team } = await createAdminClient()
-            .from("teams")
-            .select("team_type")
-            .eq("id", userData.team_id)
-            .single();
-          if (team?.team_type === "management") {
-            isManagementTeam = true;
-            const { data: members } = await createAdminClient()
-              .from("users")
-              .select("id")
-              .eq("team_id", userData.team_id);
-            teamMemberIds = (members || []).map(m => m.id);
-          }
+      if (sharedEvaluations) {
+        const teamType = new Map(((teamsRes?.data || []) as any[]).map((t) => [t.id, t.team_type]));
+        const users = (usersRes?.data || []) as any[];
+        // A management-type team (Content Development) sees only its own team's evaluations
+        const isManagementTeam = !!userData.team_id && teamType.get(userData.team_id) === "management";
+        const teamMemberIds = new Set(users.filter((u) => u.team_id === userData.team_id).map((u) => u.id));
+        // Everyone else: management-team members' evaluations don't count; Programming Team members (head included) do
+        const mgmtTeamUserIds = new Set(users.filter((u) => teamType.get(u.team_id) === "management").map((u) => u.id));
+        const programmingIds = new Set(users.filter((u) => teamType.get(u.team_id) === "programmer").map((u) => u.id));
+
+        for (const ev of (evalsRes?.data || []) as any[]) {
+          const counts = isManagementTeam
+            ? teamMemberIds.has(ev.evaluator_id)
+            : (ev.evaluator?.role === "programmer" && !mgmtTeamUserIds.has(ev.evaluator_id)) || programmingIds.has(ev.evaluator_id) || ev.evaluator_id === user!.id;
+          if (counts) evaluationStatusMap[ev.episode_id] = { evaluated: true, evaluatedByName: ev.evaluator?.name };
         }
-
-        // For regular programmers, fetch management-type team user IDs to exclude from eval counts
-        if (!isManagementTeam) {
-          const { data: mgmtTeams } = await createAdminClient()
-            .from("teams")
-            .select("id")
-            .eq("team_type", "management");
-          if (mgmtTeams && mgmtTeams.length > 0) {
-            const { data: mgmtUsers } = await createAdminClient()
-              .from("users")
-              .select("id")
-              .in("team_id", mgmtTeams.map((t: any) => t.id));
-            for (const u of mgmtUsers || []) {
-              mgmtTeamUserIds.add(u.id);
-            }
-          }
-        }
-
-        // Programming Team members (including its head) evaluate for the team
-        const programmingIds = isManagementTeam ? new Set<string>() : await getProgrammingTeamMemberIds(createAdminClient());
-
-        // Programmers share evaluations — check if any programmer has evaluated each episode
-        let evalQuery = supabase
-          .from("episodic_evaluations")
-          .select("episode_id, evaluator_id, evaluator:users!evaluator_id(name, role)")
-          .in("episode_id", episodeIds);
-
-        // Management-type team members only see their own team's evaluations
-        if (isManagementTeam) {
-          evalQuery = evalQuery.in("evaluator_id", teamMemberIds);
-        }
-
-        const { data: evaluations } = await evalQuery;
-
-        if (evaluations) {
-          for (const ev of evaluations as any[]) {
-            if (isManagementTeam) {
-              // Management team: show only their own team's evaluations
-              evaluationStatusMap[ev.episode_id] = { evaluated: true, evaluatedByName: ev.evaluator?.name };
-            } else if ((ev.evaluator?.role === "programmer" && !mgmtTeamUserIds.has(ev.evaluator_id)) || programmingIds.has(ev.evaluator_id) || ev.evaluator_id === user!.id) {
-              // Regular programming team: anyone on the programming team (head included, like Content
-              // Development), non-management-team programmers, plus the viewer's own evaluations
-              evaluationStatusMap[ev.episode_id] = { evaluated: true, evaluatedByName: ev.evaluator?.name };
-            }
-          }
-        }
-      } else {
-        const { data: evaluations } = await supabase
-          .from("episodic_evaluations")
-          .select("episode_id")
-          .eq("evaluator_id", user.id)
-          .in("episode_id", episodeIds);
-
-        if (evaluations) {
-          for (const ev of evaluations as any[]) {
-            evaluationStatusMap[ev.episode_id] = { evaluated: true };
-          }
-        }
+      } else if (includeEvaluationStatus) {
+        for (const ev of (evalsRes?.data || []) as any[]) evaluationStatusMap[ev.episode_id] = { evaluated: true };
       }
-    }
 
-    // Fetch revision counts and latest revision attachment for all episodes in batch
-    let revisionCountMap: Record<string, number> = {};
-    let latestRevisionMap: Record<string, { attachment_url: string | null; attachment_name: string | null; attachment_type: string | null; revision_number: number; initial_assessment: number | null; assessed_by_name: string | null }> = {};
-    if (episodes && episodes.length > 0) {
-      const episodeIds = episodes.map((ep) => ep.id);
-      const { data: revisionData } = await supabase
-        .from("episode_revisions")
-        .select("episode_id, attachment_url, attachment_name, attachment_type, revision_number, initial_assessment, assessed_by")
-        .in("episode_id", episodeIds)
-        .order("revision_number", { ascending: false });
-
-      if (revisionData) {
-        // Collect unique assessed_by user IDs for batch name lookup
-        const assessedByIds = new Set<string>();
-        revisionData.forEach((r: any) => {
-          if (r.assessed_by) assessedByIds.add(r.assessed_by);
-        });
-
-        // Batch fetch assessor names
-        let assessorNameMap: Record<string, string> = {};
-        if (assessedByIds.size > 0) {
-          const { data: assessorData } = await supabase
-            .from("users")
-            .select("id, name")
-            .in("id", Array.from(assessedByIds));
-          if (assessorData) {
-            assessorData.forEach((u: any) => { assessorNameMap[u.id] = u.name; });
-          }
+      for (const r of (revisionsRes.data || []) as any[]) {
+        revisionCountMap[r.episode_id] = (revisionCountMap[r.episode_id] || 0) + 1;
+        // Keep only the latest revision (first one due to DESC order)
+        if (!latestRevisionMap[r.episode_id]) {
+          const assessor = Array.isArray(r.assessor) ? r.assessor[0] : r.assessor;
+          latestRevisionMap[r.episode_id] = {
+            attachment_url: r.attachment_url,
+            attachment_name: r.attachment_name,
+            attachment_type: r.attachment_type,
+            revision_number: r.revision_number,
+            initial_assessment: r.initial_assessment,
+            assessed_by_name: assessor?.name ?? null,
+          };
         }
-
-        revisionData.forEach((r: any) => {
-          revisionCountMap[r.episode_id] = (revisionCountMap[r.episode_id] || 0) + 1;
-          // Keep only the latest revision (first one due to DESC order)
-          if (!latestRevisionMap[r.episode_id]) {
-            latestRevisionMap[r.episode_id] = {
-              attachment_url: r.attachment_url,
-              attachment_name: r.attachment_name,
-              attachment_type: r.attachment_type,
-              revision_number: r.revision_number,
-              initial_assessment: r.initial_assessment,
-              assessed_by_name: r.assessed_by ? (assessorNameMap[r.assessed_by] || null) : null,
-            };
-          }
-        });
       }
     }
 
