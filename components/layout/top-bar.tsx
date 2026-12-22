@@ -17,6 +17,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useNotificationContext } from "@/lib/providers/notification-provider";
@@ -47,6 +48,12 @@ function getNotificationIcon(type: string) {
     default:
       return <Bell className="h-4 w-4 text-slate-500" />;
   }
+}
+
+function getInitials(name: string) {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  return ((parts[0][0] ?? "") + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase();
 }
 
 function getTimeAgo(dateString: string) {
@@ -237,42 +244,31 @@ export const TopBar = memo(function TopBar({
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
-                className="flex items-center gap-2.5 hover:bg-gray-100 rounded-full pl-1 pr-2.5 py-1 transition-all"
-                aria-label="Profile menu"
+                className="h-9 w-9 rounded-full bg-[#224794] flex items-center justify-center text-white font-semibold text-xs shadow-sm ring-offset-2 transition-all hover:ring-2 hover:ring-[#224794]/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#224794] data-[state=open]:ring-2 data-[state=open]:ring-[#224794]/30"
+                aria-label={`Profile menu for ${userName}`}
               >
-                <div className="h-8 w-8 rounded-full bg-[#224794] flex items-center justify-center text-white font-semibold text-xs shadow-sm">
-                  {userName.charAt(0).toUpperCase()}
-                </div>
-                <div className="hidden sm:block text-left">
-                  <p className="text-sm font-semibold text-gray-900 leading-tight">{userName}</p>
-                  {userEmail && (
-                    <p className="text-[11px] text-gray-500 leading-tight truncate max-w-[140px]">{userEmail}</p>
-                  )}
-                </div>
+                {getInitials(userName)}
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="end"
               side="bottom"
-              className="w-[calc(100vw-2rem)] max-w-64"
+              className="w-[calc(100vw-2rem)] max-w-64 rounded-xl"
             >
-              <div className="px-3 py-3 border-b sm:hidden">
-                <p className="text-sm font-semibold text-gray-900">{userName}</p>
-                {userEmail && (
-                  <p className="text-xs text-gray-500 mt-0.5">{userEmail}</p>
-                )}
-                {userPosition && (
-                  <p className="text-xs text-gray-500 mt-0.5">{userPosition}</p>
-                )}
-              </div>
-              <div className="px-3 py-3 border-b hidden sm:block">
-                {userPosition && (
-                  <p className="text-xs text-gray-500">{userPosition}</p>
-                )}
-              </div>
-              <DropdownMenuItem onClick={handleLogout} className="cursor-pointer text-red-600">
+              <DropdownMenuLabel className="flex items-center gap-3 px-3 py-3 font-normal">
+                <div className="h-10 w-10 shrink-0 rounded-full bg-[#224794] flex items-center justify-center text-white font-semibold text-sm">
+                  {getInitials(userName)}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-gray-900 truncate">{userName}</p>
+                  {userEmail && <p className="text-xs text-gray-500 truncate">{userEmail}</p>}
+                  {userPosition && <p className="text-xs text-gray-500 truncate">{userPosition}</p>}
+                </div>
+              </DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={handleLogout} className="cursor-pointer text-red-600 focus:text-red-700 focus:bg-red-50">
                 <LogOut className="h-4 w-4 mr-2" />
-                Logout
+                Sign out
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
