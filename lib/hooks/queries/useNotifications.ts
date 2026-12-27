@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
   getUserNotificationsClient,
   type Notification,
@@ -59,5 +59,8 @@ export function useNotifications({
 
     // Retry once on failure
     retry: 1,
+
+    // Keep the current list on screen while a bigger limit loads (Load more)
+    placeholderData: keepPreviousData,
   });
 }

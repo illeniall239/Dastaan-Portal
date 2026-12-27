@@ -4,6 +4,7 @@ import { getEvaluationsByEvaluator } from "@/lib/evaluations/server";
 import { calculateEvaluationProgress } from "@/lib/evaluations/progress";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { fetchIn } from "@/lib/supabase/fetch-all";
 
 export const dynamic = "force-dynamic";
 
@@ -48,10 +49,12 @@ export async function GET(request: Request) {
     let approvalsByReportId = new Map<string, any[]>();
     if (view === "completed" && filteredReports.length > 0) {
       const completedIds = filteredReports.map((r: any) => r.id);
-      const { data: rawApprovals } = await supabase
+      // Read in chunks: a long .in() id list overflows the URL (a failed read leaves the list empty, as before)
+      const rawApprovals = await fetchIn<any>(completedIds, (chunk, f, t) => supabase
         .from("story_approvals")
         .select("call_report_id, user_id, decision, approver_type")
-        .in("call_report_id", completedIds);
+        .in("call_report_id", chunk)
+        .order("id").range(f, t)).catch(() => null);
 
       const approverUserIds = [...new Set((rawApprovals || []).map((a: any) => a.user_id))];
       let userMap: Record<string, { name: string; email: string }> = {};

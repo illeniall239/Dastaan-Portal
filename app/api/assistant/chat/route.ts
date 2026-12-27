@@ -9,7 +9,7 @@ import { PHASE_MEANING } from "@/lib/production-phase";
 import { COMMERCIAL_POSITIONING_OPTIONS, AUDIENCE_FOCUS_OPTIONS } from "@/lib/project-tags";
 import { cleanReply } from "@/lib/assistant/format";
 import { digestBlock, stripOldDigests } from "@/lib/assistant/digest";
-import { fetchAll } from "@/lib/supabase/fetch-all";
+import { fetchAll, fetchIn } from "@/lib/supabase/fetch-all";
 import { countEpisodes } from "@/lib/evaluations/team-versions";
 import { PKT_TIME_ZONE } from "@/lib/utils/format-date";
 
@@ -21,6 +21,15 @@ const MODEL      = "gemini-2.5-flash";
 const NARRATION_MAX_TOKENS = 16384;
 
 type AdminClient = ReturnType<typeof createAdminClient>;
+
+// Every row of a query (a page holds at most 1000), optionally limited to an id list that is read in
+// chunks (a long .in() overflows the request URL). `build` adds the filters and any primary order.
+function readAll<T = any>(build: () => any, ids?: { col: string; values: string[] } | null): Promise<T[]> {
+  return ids
+    ? fetchIn<T>(ids.values, (chunk, f, t) => build().in(ids.col, chunk).order("id").range(f, t))
+    : fetchAll<T>((f, t) => build().order("id").range(f, t));
+}
+const newestFirst = (key: string) => (a: any, b: any) => String(b[key] ?? "").localeCompare(String(a[key] ?? ""));
 
 type TeamScope = {
   teamId: string;
@@ -426,43 +435,60 @@ async function toolQueryEvaluations(
 
   // Resolve episode IDs so episodic_evaluations (q2) is also filtered
   if (effectiveCrIds) {
-    const { data: filteredEps } = await admin.from("episodes").select("id").is("archived_at", null).in("call_report_id", effectiveCrIds);
-    scopedEpIds = (filteredEps as any[] || []).map((e: any) => e.id);
+    // Chunked + paged: many projects overflow the URL, and their episodes can pass 1000 rows
+    const filteredEps = await fetchIn<any>(effectiveCrIds, (chunk, f, t) =>
+      admin.from("episodes").select("id").is("archived_at", null).in("call_report_id", chunk).order("id").range(f, t)
+    ).catch(() => []);
+    scopedEpIds = filteredEps.map((e: any) => e.id);
     if (scopedEpIds.length === 0) scopedEpIds = ["__none__"]; // force empty result
   }
 
   // Get accurate total counts first (no limit)
   let cq1: any = admin.from("evaluator_forms").select("id", { count: "exact", head: true }).not("submitted_at", "is", null);
-  let cq2: any = admin.from("episodic_evaluations").select("id", { count: "exact", head: true });
-  if (userIds)        { cq1 = cq1.in("evaluator_id", userIds); cq2 = cq2.in("evaluator_id", userIds); }
+  // Episode evaluations: the filters shared by the count and the rows (the episode id list is applied per chunk)
+  const epFilters = (q: any) => {
+    if (userIds) q = q.in("evaluator_id", userIds);
+    if (range) q = q.gte("created_at", range.start.toISOString()).lte("created_at", range.end.toISOString());
+    return q;
+  };
+  // Scoped to episodes, the total is counted from the rows below (they're read in full, in chunks)
+  const cq2: any = scopedEpIds ? Promise.resolve({ count: null })
+    : epFilters(admin.from("episodic_evaluations").select("id", { count: "exact", head: true }));
+  if (userIds)        { cq1 = cq1.in("evaluator_id", userIds); }
   if (effectiveCrIds) { cq1 = cq1.in("call_report_id", effectiveCrIds); }
-  if (scopedEpIds)    { cq2 = cq2.in("episode_id", scopedEpIds); }
   if (range) {
     cq1 = cq1.gte("submitted_at", range.start.toISOString()).lte("submitted_at", range.end.toISOString());
-    cq2 = cq2.gte("created_at",   range.start.toISOString()).lte("created_at",   range.end.toISOString());
   }
 
-  // Query all rows (for aggregation) — fetch evaluator_id + score + date
+  // Query all rows (for aggregation) — fetch evaluator_id + score + date. No row cap: read page by page.
   let q1: any = admin.from("evaluator_forms")
     .select("id, average_score, submitted_at, evaluator_id, call_report_id")
     .not("submitted_at", "is", null)
     .order("submitted_at", { ascending: false })
-    .limit(2000);
-  let q2: any = admin.from("episodic_evaluations")
-    .select("id, overall_average, created_at, evaluator_id, episode_id")
+    .order("id");
+  const q2 = () => epFilters(admin.from("episodic_evaluations")
+    .select("id, overall_average, created_at, evaluator_id, episode_id"))
     .order("created_at", { ascending: false })
-    .limit(2000);
+    .order("id");
 
-  if (userIds)        { q1 = q1.in("evaluator_id", userIds); q2 = q2.in("evaluator_id", userIds); }
+  if (userIds)        { q1 = q1.in("evaluator_id", userIds); }
   if (effectiveCrIds) { q1 = q1.in("call_report_id", effectiveCrIds); }
-  if (scopedEpIds)    { q2 = q2.in("episode_id", scopedEpIds); }
   if (range) {
     q1 = q1.gte("submitted_at", range.start.toISOString()).lte("submitted_at", range.end.toISOString());
-    q2 = q2.gte("created_at",   range.start.toISOString()).lte("created_at",   range.end.toISOString());
   }
 
+  // A long episode id list overflows the request URL, so it's read in chunks; newest first again after merging
+  const epRows = scopedEpIds
+    ? fetchIn<any>(scopedEpIds, (chunk, f, t) => q2().in("episode_id", chunk).range(f, t)).then((rows) =>
+        rows.sort((a, b) => (b.created_at || "").localeCompare(a.created_at || "") || a.id.localeCompare(b.id)))
+    : fetchAll<any>((f, t) => q2().range(f, t));
+
   const [{ count: olCount }, { count: epCount }, { data: oneLinerEvals }, { data: episodicEvals }] =
-    await Promise.all([cq1, cq2, q1, q2]);
+    await Promise.all([
+      cq1, cq2,
+      fetchAll<any>((f, t) => q1.range(f, t)).then((data) => ({ data }), () => ({ data: null })),
+      epRows.then((data) => ({ data }), () => ({ data: null })),
+    ]);
   const ol = oneLinerEvals as any[] || [];
   const ep = episodicEvals as any[] || [];
   const totalOl = olCount ?? ol.length;
@@ -474,16 +500,24 @@ async function toolQueryEvaluations(
   const allEvIds = [...new Set([...ol.map((e: any) => e.evaluator_id), ...ep.map((e: any) => e.evaluator_id)])];
 
   // Fetch enrichment data in parallel
+  // Long id lists are read in chunks (a long .in() overflows the request URL); a failed read leaves the list empty
   const [{ data: crs }, { data: evalUsers }, { data: episodeRows }] = await Promise.all([
-    olCrIds.length ? admin.from("call_reports").select("id, working_title").in("id", olCrIds) : { data: [] },
+    olCrIds.length
+      ? fetchIn<any>(olCrIds, (chunk, f, t) => admin.from("call_reports").select("id, working_title").in("id", chunk).order("id").range(f, t))
+          .then((data) => ({ data }), () => ({ data: null }))
+      : { data: [] },
     allEvIds.length ? admin.from("users").select("id, name").in("id", allEvIds) : { data: [] },
-    epEpisodeIds.length ? admin.from("episodes").select("id, episode_number, call_report_id").in("id", epEpisodeIds) : { data: [] },
+    epEpisodeIds.length
+      ? fetchIn<any>(epEpisodeIds, (chunk, f, t) => admin.from("episodes").select("id, episode_number, call_report_id").in("id", chunk).order("id").range(f, t))
+          .then((data) => ({ data }), () => ({ data: null }))
+      : { data: [] },
   ]);
 
   // Fetch project titles for episodic evals
   const epCrIds = [...new Set((episodeRows as any[] || []).map((e: any) => e.call_report_id))];
   const { data: epCrs } = epCrIds.length
-    ? await admin.from("call_reports").select("id, working_title").in("id", epCrIds)
+    ? await fetchIn<any>(epCrIds, (chunk, f, t) => admin.from("call_reports").select("id, working_title").in("id", chunk).order("id").range(f, t))
+        .then((data) => ({ data }), () => ({ data: null }))
     : { data: [] };
 
   const crMap = new Map((crs as any[] || []).map((c: any) => [c.id, c.working_title]));
@@ -775,11 +809,12 @@ async function toolQueryPending(args: { type?: string }, admin: AdminClient, sco
   if (type === "evaluations" || type === "all") {
     let crQuery = admin.from("call_reports").select("id, working_title, writer_name").eq("meeting_type", "call_report").is("archived_at", null);
     if (scope) crQuery = crQuery.eq("team_id", scope.teamId);
-    const [{ data: allCRs }, { data: evaled }] = await Promise.all([
+    const [{ data: allCRs }, evaled] = await Promise.all([
       crQuery,
-      admin.from("evaluator_forms").select("call_report_id").not("submitted_at", "is", null),
+      // Every page: the forms table passes 1000 rows in time
+      fetchAll<any>((f, t) => admin.from("evaluator_forms").select("call_report_id").not("submitted_at", "is", null).order("id").range(f, t)).catch(() => []),
     ]);
-    const evaledSet = new Set((evaled as any[] || []).map((e: any) => e.call_report_id));
+    const evaledSet = new Set(evaled.map((e: any) => e.call_report_id));
     const pending = (allCRs as any[] || []).filter((p: any) => !evaledSet.has(p.id));
     out.pending_evaluations = {
       count: pending.length,
@@ -791,27 +826,28 @@ async function toolQueryPending(args: { type?: string }, admin: AdminClient, sco
     const { data: mgmtUsers } = await admin.from("users").select("id").in("role", ["management", "executive", "admin"]);
     const mgmtIds = (mgmtUsers as any[] || []).map((u: any) => u.id);
 
-    let evalQuery = admin.from("evaluator_forms").select("call_report_id").not("submitted_at", "is", null);
-    if (scope?.crIds) evalQuery = evalQuery.in("call_report_id", scope.crIds);
-    const [{ data: allEvaled }, { data: mgmtEvaled }] = await Promise.all([
-      evalQuery,
+    // Every page, and a team's project id list in chunks; a failed read leaves the list empty, as before
+    const teamCrs = scope?.crIds ? { col: "call_report_id", values: scope.crIds } : null;
+    const [allEvaled, mgmtEvaled] = await Promise.all([
+      readAll(() => admin.from("evaluator_forms").select("call_report_id").not("submitted_at", "is", null), teamCrs).catch(() => []),
       mgmtIds.length
-        ? (() => { let mq = admin.from("evaluator_forms").select("call_report_id").in("evaluator_id", mgmtIds).not("submitted_at", "is", null); if (scope?.crIds) mq = mq.in("call_report_id", scope.crIds); return mq; })()
-        : { data: [] },
+        ? readAll(() => admin.from("evaluator_forms").select("call_report_id").in("evaluator_id", mgmtIds).not("submitted_at", "is", null), teamCrs).catch(() => [])
+        : Promise.resolve([]),
     ]);
 
-    const mgmtApprovedSet = new Set((mgmtEvaled as any[] || []).map((e: any) => e.call_report_id));
-    const allEvaledIds    = [...new Set((allEvaled as any[] || []).map((e: any) => e.call_report_id))];
+    const mgmtApprovedSet = new Set(mgmtEvaled.map((e: any) => e.call_report_id));
+    const allEvaledIds    = [...new Set(allEvaled.map((e: any) => e.call_report_id as string))];
     const needsApproval   = allEvaledIds.filter((id) => !mgmtApprovedSet.has(id));
 
     if (needsApproval.length > 0) {
-      let crDetailQuery = admin.from("call_reports")
-        .select("id, working_title, writer_name").in("id", needsApproval).is("archived_at", null).limit(25);
-      if (scope) crDetailQuery = crDetailQuery.eq("team_id", scope.teamId);
-      const { data: crDetails } = await crDetailQuery;
+      // The id list is every evaluated project, so read it in chunks; 25 are shown
+      const crDetails = await readAll(() => {
+        const q = admin.from("call_reports").select("id, working_title, writer_name").is("archived_at", null);
+        return scope ? q.eq("team_id", scope.teamId) : q;
+      }, { col: "id", values: needsApproval }).then((rows) => rows.slice(0, 25), () => []);
       out.pending_approvals = {
         count: needsApproval.length,
-        items: (crDetails as any[] || []).map((p: any) => ({ title: p.working_title || "Untitled", writer: p.writer_name || "Unknown" })),
+        items: crDetails.map((p: any) => ({ title: p.working_title || "Untitled", writer: p.writer_name || "Unknown" })),
       };
     } else {
       out.pending_approvals = { count: 0, items: [] };
@@ -898,11 +934,10 @@ async function toolQueryOverview(_args: Record<string, never>, admin: AdminClien
       qEpisodes = qEpisodes.in("call_report_id", scope.crIds);
       qOlEvals  = qOlEvals.in("call_report_id", scope.crIds);
       qContracts = qContracts.in("call_report_id", scope.crIds);
-      // Get episode IDs for episodic evals
-      const { data: teamEps } = await admin.from("episodes").select("id").is("archived_at", null).in("call_report_id", scope.crIds);
-      const epIds = (teamEps as any[] || []).map((e: any) => e.id);
-      if (epIds.length > 0) qEpEvals = qEpEvals.in("episode_id", epIds);
-      else qEpEvals = qEpEvals.eq("id", "00000000-0000-0000-0000-000000000000"); // no results
+      // Episodic evals on the team's (non-archived) episodes: filtered through the episode join rather than an
+      // episode id list, which overflows the request URL for a large team
+      qEpEvals = admin.from("episodic_evaluations").select("id, episodes!inner(id)", { count: "exact", head: true })
+        .in("episodes.call_report_id", scope.crIds).is("episodes.archived_at", null);
     }
     qTeams = qTeams.eq("id", scope.teamId);
     qMeetings = qMeetings.in("created_by", scope.memberIds);
@@ -942,10 +977,9 @@ async function toolQueryOverview(_args: Record<string, never>, admin: AdminClien
     qIdeasMonth = qIdeasMonth.eq("team_id", scope.teamId);
     if (scope.crIds) {
       qOlMonth = qOlMonth.in("call_report_id", scope.crIds);
-      const { data: teamEps } = await admin.from("episodes").select("id").is("archived_at", null).in("call_report_id", scope.crIds);
-      const epIds = (teamEps as any[] || []).map((e: any) => e.id);
-      if (epIds.length > 0) qEpMonth = qEpMonth.in("episode_id", epIds);
-      else qEpMonth = qEpMonth.eq("id", "00000000-0000-0000-0000-000000000000");
+      // Same episode-join filter as the all-time count above
+      qEpMonth = admin.from("episodic_evaluations").select("id, episodes!inner(id)", { count: "exact", head: true }).gte("created_at", monthStart)
+        .in("episodes.call_report_id", scope.crIds).is("episodes.archived_at", null);
     }
     qMeetMonth = qMeetMonth.in("created_by", scope.memberIds);
   }
@@ -1002,22 +1036,21 @@ async function toolQueryContractsPayments(
     : titleCrIds || scope?.crIds || null;
 
   // Query negotiations (contract terms)
-  let nq: any = admin.from("negotiations")
-    .select("id, call_report_id, per_episode_rate, estimated_episodes, total_cost, expected_completion_date, created_at")
-    .order("created_at", { ascending: false })
-    .limit(200);
-  if (effectiveCrIds) nq = nq.in("call_report_id", effectiveCrIds);
-  if (range) nq = nq.gte("created_at", range.start.toISOString()).lte("created_at", range.end.toISOString());
-
-  const { data: negotiations } = await nq;
-  const negList = negotiations as any[] || [];
+  // Every row, so the count is exact (30 are listed); a failed read leaves the list empty, as before
+  const negList = (await readAll(() => {
+    let nq: any = admin.from("negotiations")
+      .select("id, call_report_id, per_episode_rate, estimated_episodes, total_cost, expected_completion_date, created_at")
+      .order("created_at", { ascending: false });
+    if (range) nq = nq.gte("created_at", range.start.toISOString()).lte("created_at", range.end.toISOString());
+    return nq;
+  }, effectiveCrIds ? { col: "call_report_id", values: effectiveCrIds } : null).catch(() => [])).sort(newestFirst("created_at"));
 
   // Enrich with project titles and writer names
-  const crIds = [...new Set(negList.map((n: any) => n.call_report_id))];
-  const { data: crs } = crIds.length
-    ? await admin.from("call_reports").select("id, working_title, writer_name").in("id", crIds)
-    : { data: [] };
-  const crMap = new Map((crs as any[] || []).map((c: any) => [c.id, c]));
+  const crIds = [...new Set(negList.map((n: any) => n.call_report_id as string))];
+  const crs = crIds.length
+    ? await readAll(() => admin.from("call_reports").select("id, working_title, writer_name"), { col: "id", values: crIds }).catch(() => [])
+    : [];
+  const crMap = new Map(crs.map((c: any) => [c.id, c]));
 
   const items = negList.map((n: any) => {
     const cr = crMap.get(n.call_report_id) || {} as any;
@@ -1033,22 +1066,22 @@ async function toolQueryContractsPayments(
   });
 
   // Payment summary
-  let pq: any = admin.from("payments")
-    .select("id, amount, status, payment_date, call_report_id")
-    .order("payment_date", { ascending: false })
-    .limit(500);
-  if (effectiveCrIds) pq = pq.in("call_report_id", effectiveCrIds);
-  if (range) pq = pq.gte("payment_date", range.start.toISOString()).lte("payment_date", range.end.toISOString());
-  if (args.status) pq = pq.eq("status", args.status.toLowerCase());
-  const { data: payments } = await pq;
-  const payList = payments as any[] || [];
+  // Every row, so the count and totals are exact (30 are listed)
+  const payList = (await readAll(() => {
+    let pq: any = admin.from("payments")
+      .select("id, amount, status, payment_date, call_report_id")
+      .order("payment_date", { ascending: false });
+    if (range) pq = pq.gte("payment_date", range.start.toISOString()).lte("payment_date", range.end.toISOString());
+    if (args.status) pq = pq.eq("status", args.status.toLowerCase());
+    return pq;
+  }, effectiveCrIds ? { col: "call_report_id", values: effectiveCrIds } : null).catch(() => [])).sort(newestFirst("payment_date"));
 
   // Enrich payments with project names
-  const payCrIds = [...new Set(payList.map((p: any) => p.call_report_id).filter(Boolean))];
-  const { data: payCrs } = payCrIds.length
-    ? await admin.from("call_reports").select("id, working_title, writer_name").in("id", payCrIds)
-    : { data: [] };
-  const payCrMap = new Map((payCrs as any[] || []).map((c: any) => [c.id, c]));
+  const payCrIds = [...new Set(payList.map((p: any) => p.call_report_id as string).filter(Boolean))];
+  const payCrs = payCrIds.length
+    ? await readAll(() => admin.from("call_reports").select("id, working_title, writer_name"), { col: "id", values: payCrIds }).catch(() => [])
+    : [];
+  const payCrMap = new Map(payCrs.map((c: any) => [c.id, c]));
 
   const payItems = payList.map((p: any) => {
     const cr = payCrMap.get(p.call_report_id) || {} as any;
@@ -1130,17 +1163,17 @@ async function toolQueryMeetings(
 ) {
   const range = parsePeriod(args.period);
 
-  let q: any = admin.from("meetings")
-    .select("id, title, start_time, end_time, created_by, attendees")
-    .order("start_time", { ascending: false })
-    .limit(200);
-  if (scope) q = q.in("created_by", scope.memberIds);
-  if (range) {
-    q = q.gte("start_time", range.start.toISOString()).lte("start_time", range.end.toISOString());
-  }
-
-  const { data: meetings } = await q;
-  const meetList = meetings as any[] || [];
+  // Every row, so the count is exact (30 are listed); a failed read leaves the list empty, as before
+  const meetList = await readAll(() => {
+    let q: any = admin.from("meetings")
+      .select("id, title, start_time, end_time, created_by, attendees")
+      .order("start_time", { ascending: false });
+    if (scope) q = q.in("created_by", scope.memberIds);
+    if (range) {
+      q = q.gte("start_time", range.start.toISOString()).lte("start_time", range.end.toISOString());
+    }
+    return q;
+  }).catch(() => []);
 
   // Get user names for created_by
   const userIds = [...new Set(meetList.map((m: any) => m.created_by).filter(Boolean))];
@@ -1176,27 +1209,26 @@ async function toolQueryApprovals(
 ) {
   const range = parsePeriod(args.period);
 
-  let q: any = admin.from("story_approvals")
-    .select("id, call_report_id, status, approved_by, comments, created_at")
-    .order("created_at", { ascending: false })
-    .limit(200);
-  if (scope?.crIds) q = q.in("call_report_id", scope.crIds);
-  if (args.status) q = q.eq("status", args.status.toLowerCase());
-  if (range) q = q.gte("created_at", range.start.toISOString()).lte("created_at", range.end.toISOString());
-
-  const { data: approvals } = await q;
-  const appList = approvals as any[] || [];
+  // Every row, so the counts are exact (30 are listed); a failed read leaves the list empty, as before
+  const appList = (await readAll(() => {
+    let q: any = admin.from("story_approvals")
+      .select("id, call_report_id, status, approved_by, comments, created_at")
+      .order("created_at", { ascending: false });
+    if (args.status) q = q.eq("status", args.status.toLowerCase());
+    if (range) q = q.gte("created_at", range.start.toISOString()).lte("created_at", range.end.toISOString());
+    return q;
+  }, scope?.crIds ? { col: "call_report_id", values: scope.crIds } : null).catch(() => [])).sort(newestFirst("created_at"));
 
   // Enrich with project titles and approver names
-  const crIds = [...new Set(appList.map((a: any) => a.call_report_id))];
+  const crIds = [...new Set(appList.map((a: any) => a.call_report_id as string))];
   const approverIds = [...new Set(appList.map((a: any) => a.approved_by).filter(Boolean))];
 
-  const [{ data: crs }, { data: approvers }] = await Promise.all([
-    crIds.length ? admin.from("call_reports").select("id, working_title, writer_name").in("id", crIds) : { data: [] },
+  const [crs, { data: approvers }] = await Promise.all([
+    crIds.length ? readAll(() => admin.from("call_reports").select("id, working_title, writer_name"), { col: "id", values: crIds }).catch(() => []) : Promise.resolve([]),
     approverIds.length ? admin.from("users").select("id, name").in("id", approverIds) : { data: [] },
   ]);
 
-  const crMap = new Map((crs as any[] || []).map((c: any) => [c.id, c]));
+  const crMap = new Map(crs.map((c: any) => [c.id, c]));
   const approverMap = new Map((approvers as any[] || []).map((u: any) => [u.id, u.name]));
 
   let items = appList.map((a: any) => {
@@ -1288,22 +1320,25 @@ async function toolQueryTeamFeedback(
 
   if (feedbackUserIds.length === 0) return { message: "No feedback team members found.", total_projects_with_feedback: 0, projects: [] };
 
-  // Fetch one-liner evaluations from feedback teams
-  let olQuery: any = admin
-    .from("evaluator_forms")
-    .select("id, call_report_id, evaluator_id, average_score, decision, submitted_at")
-    .in("call_report_id", reportIds)
-    .in("evaluator_id", feedbackUserIds)
-    .not("submitted_at", "is", null);
+  // Every project's id is passed, so these reads take the id list in chunks (a long .in() overflows the URL)
+  const projectIds = { col: "call_report_id", values: reportIds };
 
-  if (range) olQuery = olQuery.gte("submitted_at", range.start.toISOString()).lte("submitted_at", range.end.toISOString());
+  // Fetch one-liner evaluations from feedback teams (a failed read leaves the list empty, as before)
+  const olQuery = readAll(() => {
+    let q: any = admin
+      .from("evaluator_forms")
+      .select("id, call_report_id, evaluator_id, average_score, decision, submitted_at")
+      .in("evaluator_id", feedbackUserIds)
+      .not("submitted_at", "is", null);
+    if (range) q = q.gte("submitted_at", range.start.toISOString()).lte("submitted_at", range.end.toISOString());
+    return q;
+  }, projectIds).then((data) => ({ data }), () => ({ data: null }));
 
   // Fetch episodes for episodic evaluations
-  const episodes = await fetchAll<any>((f, t) => admin
+  const episodes = await readAll(() => admin
     .from("episodes")
     .select("id, call_report_id, episode_number").is("archived_at", null)
-    .in("call_report_id", reportIds)
-    .eq("is_current", true).order("id").range(f, t));
+    .eq("is_current", true), projectIds);
 
   const episodeIds = episodes.map((e: any) => e.id);
   const epToCr = new Map(episodes.map((e: any) => [e.id, e.call_report_id]));
@@ -1322,14 +1357,15 @@ async function toolQueryTeamFeedback(
       }).then((rows) => ({ data: rows.filter((e) => episodeIdSet.has(e.episode_id)) }))
     : null;
 
-  // Fetch programmer feedback
-  let pfQuery: any = admin
-    .from("programmer_feedback")
-    .select("id, call_report_id, feedback_date, content, programmer:users!programmer_id(name)")
-    .in("call_report_id", reportIds)
-    .order("feedback_date", { ascending: false });
-
-  if (range) pfQuery = pfQuery.gte("feedback_date", range.start.toISOString()).lte("feedback_date", range.end.toISOString());
+  // Fetch programmer feedback (newest first across the chunks)
+  const pfQuery = readAll(() => {
+    let q: any = admin
+      .from("programmer_feedback")
+      .select("id, call_report_id, feedback_date, content, programmer:users!programmer_id(name)")
+      .order("feedback_date", { ascending: false });
+    if (range) q = q.gte("feedback_date", range.start.toISOString()).lte("feedback_date", range.end.toISOString());
+    return q;
+  }, projectIds).then((data) => ({ data: data.sort(newestFirst("feedback_date")) }), () => ({ data: null }));
 
   const [{ data: olEvals }, epResult, { data: pfRows }] = await Promise.all([
     olQuery,

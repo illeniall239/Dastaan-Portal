@@ -35,10 +35,11 @@ export async function GET(request: NextRequest) {
         .select("id, created_by, created_at, original_submission_date")
         .eq("meeting_type", "call_report")
         .is("archived_at", null),
-      admin
+      fetchAll((f, t) => admin
         .from("evaluator_forms")
         .select("id, evaluator_id, call_report_id, submitted_at, original_submission_date")
-        .not("submitted_at", "is", null),
+        .not("submitted_at", "is", null)
+        .order("id").range(f, t)).then((data) => ({ data }), () => ({ data: null })),
       admin
         .from("detailed_one_liners")
         .select("id, created_by, created_at"),

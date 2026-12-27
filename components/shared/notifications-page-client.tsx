@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Bell, CalendarIcon, FileTextIcon, CheckCircle2, Film, ClipboardList, Check } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -10,6 +11,7 @@ import { useNotifications } from "@/lib/hooks/queries/useNotifications";
 import { useMarkAsRead, useMarkAllAsRead } from "@/lib/hooks/mutations/useMarkAsRead";
 import { useUnreadCount } from "@/lib/hooks/queries/useUnreadCount";
 import { PKT_TIME_ZONE } from "@/lib/utils/format-date";
+import { getNotificationCountClient } from "@/lib/notifications/client";
 
 const PAGE_SIZE = 20;
 
@@ -70,14 +72,20 @@ function getTimeAgo(dateStr: string) {
 export function NotificationsPageClient() {
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
-  const { data: allNotifications = [], isLoading } = useNotifications({ limit: 200, refetchInterval: 30000 });
+  // Each Load more reads one more page from the server, so every notification is reachable
+  const { data: allNotifications = [], isLoading } = useNotifications({ limit: visibleCount, refetchInterval: 30000 });
+  const { data: total = 0 } = useQuery({
+    queryKey: ["notifications", "total"],
+    queryFn: getNotificationCountClient,
+    refetchInterval: 30000,
+  });
   const { data: unreadCount = 0 } = useUnreadCount();
   const markAsRead = useMarkAsRead();
   const markAllAsRead = useMarkAllAsRead();
 
   const visible = allNotifications.slice(0, visibleCount);
   const groups = groupByDate(visible);
-  const hasMore = visibleCount < allNotifications.length;
+  const hasMore = visibleCount < total;
 
   return (
     <Card>
@@ -171,7 +179,7 @@ export function NotificationsPageClient() {
               </div>
             )}
             <p className="text-xs text-center text-muted-foreground py-3 border-t">
-              Showing {Math.min(visibleCount, allNotifications.length)} of {allNotifications.length} notifications
+              Showing {visible.length} of {Math.max(total, visible.length)} notifications
             </p>
           </>
         )}

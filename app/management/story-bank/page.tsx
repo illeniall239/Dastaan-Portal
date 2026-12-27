@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { fetchIn } from "@/lib/supabase/fetch-all";
 import { redirect } from "next/navigation";
 import { ManagementCallReportsCards } from "@/components/management/management-call-reports-cards";
 import { BackButton } from "@/components/ui/back-button";
@@ -80,8 +81,9 @@ export default async function ManagementStoryBankPage() {
 
   // Fetch attachments for call reports
   const callReportIds = (callReports || []).map((cr: any) => cr.id);
+  // Every project's id: read in chunks (a long .in() overflows the URL), newest first across chunks
   const { data: attachments, error: attachmentsError } = callReportIds.length > 0
-    ? await adminClient
+    ? await fetchIn<any>(callReportIds, (chunk, from, to) => adminClient
       .from("attachments")
       .select(`
           id,
@@ -94,8 +96,13 @@ export default async function ManagementStoryBankPage() {
           uploader:users!uploaded_by(name, email)
         `)
       .eq("entity_type", "call_report")
-      .in("entity_id", callReportIds)
+      .in("entity_id", chunk)
       .order("uploaded_at", { ascending: false })
+      .order("id")
+      .range(from, to)).then(
+        (data) => ({ data: data.sort((a, b) => String(b.uploaded_at ?? "").localeCompare(String(a.uploaded_at ?? ""))), error: null }),
+        (error: Error) => ({ data: null, error: { message: error.message, code: undefined } })
+      )
     : { data: [], error: null };
 
   if (attachmentsError) {

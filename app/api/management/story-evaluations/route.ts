@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { logger } from "@/lib/logger";
 import { applyRateLimit } from "@/lib/api-middleware";
 import { RateLimitPresets } from "@/lib/rate-limit-redis";
+import { fetchIn } from "@/lib/supabase/fetch-all";
 
 export const dynamic = "force-dynamic";
 
@@ -48,16 +49,16 @@ export async function GET(request: NextRequest) {
     if (reportIds.length === 0) return NextResponse.json({ stories: [] });
 
     // 2. Fetch evaluator assignments (content team — assigned but may not have submitted)
-    const { data: assignments, error: aErr } = await admin
+    // Every active project's id is passed, so the ids go in chunks (a long .in() overflows the URL)
+    const assignments = await fetchIn<any>(reportIds, (chunk, f, t) => admin
       .from("evaluator_assignments")
       .select(`
         call_report_id,
         evaluator_id,
         evaluator:users!evaluator_id(id, name, role)
       `)
-      .in("call_report_id", reportIds);
-
-    if (aErr) throw aErr;
+      .in("call_report_id", chunk)
+      .order("id").range(f, t));
 
     // 3. Fetch ALL active programmers and management users so they always appear for every story
     const { data: programmers, error: pErr } = await admin
@@ -77,7 +78,7 @@ export async function GET(request: NextRequest) {
     if (mgmtErr) throw mgmtErr;
 
     // 4. Fetch all evaluator_forms for these reports (submitted or not)
-    const { data: forms, error: fErr } = await admin
+    const forms = await fetchIn<any>(reportIds, (chunk, f, t) => admin
       .from("evaluator_forms")
       .select(`
         call_report_id,
@@ -86,9 +87,8 @@ export async function GET(request: NextRequest) {
         submitted_at,
         evaluator:users!evaluator_id(id, name, role)
       `)
-      .in("call_report_id", reportIds);
-
-    if (fErr) throw fErr;
+      .in("call_report_id", chunk)
+      .order("id").range(f, t));
 
     // Build per-story evaluator map
     // Key: `${callReportId}__${evaluatorId}` → entry

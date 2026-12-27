@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getProjectRatings } from "@/lib/management/project-ratings-server";
+import { fetchAll, fetchIn } from "@/lib/supabase/fetch-all";
 
 export const dynamic = "force-dynamic";
 
@@ -41,14 +42,23 @@ export async function GET(_request: NextRequest) {
         .select("id")
         .eq("meeting_type", "call_report")
         .is("archived_at", null),
-      adminClient
+      // Every page: the evaluations pass 1000 rows in time
+      fetchAll((from, to) => adminClient
         .from("call_report_evaluations_with_type")
         .select("call_report_id, revision_id, evaluator_id, average_score, submitted_at")
-        .not("call_report_id", "is", null),
+        .not("call_report_id", "is", null)
+        .order("id")
+        .range(from, to)).then((data) => ({ data, error: null }), (e: Error) => ({ data: null, error: e })),
     ]);
 
     if (activeErr) throw new Error(`Failed to fetch one-liners: ${activeErr.message}`);
     if (viewErr) throw new Error(`Failed to fetch evaluations view: ${viewErr.message}`);
+
+    // Every active one-liner's id is passed to the reads below, so they take the ids in chunks
+    // (a long .in() overflows the URL) and read every page; a failed read leaves its list empty, as before
+    const byIds = <T = any>(ids: string[], build: (chunk: string[]) => any) =>
+      fetchIn<T>(ids, (chunk, from, to) => build(chunk).order("id").range(from, to)).catch(() => [] as T[]);
+    const newestFirst = (a: any, b: any) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? ""));
 
     // (named evaluatedIds historically: now all active one-liners, evaluated or not)
     const evaluatedIds = (activeRows || []).map((r) => r.id as string);
@@ -58,10 +68,10 @@ export async function GET(_request: NextRequest) {
     }
 
     // Batch query discussion counts for all evaluated call reports
-    const { data: discussionRows } = await adminClient
+    const discussionRows = await byIds(evaluatedIds, (chunk) => adminClient
       .from("call_report_discussions")
       .select("call_report_id")
-      .in("call_report_id", evaluatedIds);
+      .in("call_report_id", chunk));
 
     const discussionCountMap: Record<string, number> = {};
     for (const row of discussionRows || []) {
@@ -91,11 +101,11 @@ export async function GET(_request: NextRequest) {
     }
 
     // Batch-fetch attachments for all evaluated call reports
-    const { data: attachmentRows } = await adminClient
+    const attachmentRows = await byIds(evaluatedIds, (chunk) => adminClient
       .from("attachments")
       .select("id, entity_id, file_name, file_path")
       .eq("entity_type", "call_report")
-      .in("entity_id", evaluatedIds);
+      .in("entity_id", chunk));
 
     const attachmentsByCallReport = new Map<string, { id: string; fileName: string; filePath: string }[]>();
     for (const att of attachmentRows || []) {
@@ -106,21 +116,21 @@ export async function GET(_request: NextRequest) {
 
     // Revision counts (used by both the reviewed and the pending lists)
     const revisionCountMap: Record<string, number> = {};
-    const { data: revisionRows } = await adminClient
+    const revisionRows = await byIds(evaluatedIds, (chunk) => adminClient
       .from("call_report_revisions")
       .select("call_report_id")
-      .in("call_report_id", evaluatedIds);
+      .in("call_report_id", chunk));
     for (const row of revisionRows || []) {
       const crid = row.call_report_id as string;
       revisionCountMap[crid] = (revisionCountMap[crid] || 0) + 1;
     }
 
     // Step 2: IDs the current user has already acted on in story_approvals
-    const { data: myApprovals } = await adminClient
+    const myApprovals = await byIds(evaluatedIds, (chunk) => adminClient
       .from("story_approvals")
       .select("call_report_id")
       .eq("user_id", user.id)
-      .in("call_report_id", evaluatedIds);
+      .in("call_report_id", chunk));
 
     const myApprovedIds = new Set((myApprovals || []).map((a) => a.call_report_id));
     const pendingIds = evaluatedIds.filter((id) => !myApprovedIds.has(id));
@@ -131,21 +141,21 @@ export async function GET(_request: NextRequest) {
     let reviewedResult: any[] = [];
 
     if (reviewedIds.length > 0) {
-      const { data: myDecisions } = await adminClient
+      const myDecisions = await byIds(reviewedIds, (chunk) => adminClient
         .from("story_approvals")
         .select("call_report_id, decision, notes, created_at")
         .eq("user_id", user.id)
-        .in("call_report_id", reviewedIds);
+        .in("call_report_id", chunk));
 
       const decisionMap = new Map(
         (myDecisions || []).map((d) => [d.call_report_id, d])
       );
 
-      const { data: reviewedCRs } = await adminClient
+      const reviewedCRs = (await byIds(reviewedIds, (chunk) => adminClient
         .from("call_reports")
         .select("id, working_title, call_report_id, created_at, original_submission_date")
-        .in("id", reviewedIds)
-        .order("created_at", { ascending: false });
+        .in("id", chunk)
+        .order("created_at", { ascending: false }))).sort(newestFirst);
 
       reviewedResult = (reviewedCRs || []).map((cr: any) => {
         const dec = decisionMap.get(cr.id);
@@ -178,13 +188,13 @@ export async function GET(_request: NextRequest) {
     }
 
     // Step 3b: Fetch pending call report details
-    const { data: callReports, error: crErr } = await adminClient
+    const callReports = (await fetchIn<any>(pendingIds, (chunk, from, to) => adminClient
       .from("call_reports")
       .select("id, working_title, call_report_id, created_at, original_submission_date")
-      .in("id", pendingIds)
-      .order("created_at", { ascending: false });
-
-    if (crErr) throw new Error(`Failed to fetch call_reports: ${crErr.message}`);
+      .in("id", chunk)
+      .order("created_at", { ascending: false })
+      .order("id")
+      .range(from, to)).catch((e: Error) => { throw new Error(`Failed to fetch call_reports: ${e.message}`); })).sort(newestFirst);
 
     // Shape the response
     const result = (callReports || []).map((cr: any) => {

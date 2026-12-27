@@ -152,8 +152,7 @@ export default function LogEpisodesPage() {
           .select(`id, working_title, writer_name, meeting_type, story_id,
             call_report_writers:call_report_writers (id, writer_id, writer_email, writer_phone, display_order, writer:writers(name))`)
           .eq("meeting_type", "call_report")
-          .order("created_at", { ascending: false })
-          .limit(100);
+          .order("created_at", { ascending: false });
 
         if (!currentUser?.team_id) { setCallReports([]); setFetchingData(false); return; }
         callReportsQuery = callReportsQuery.eq("team_id", currentUser.team_id);

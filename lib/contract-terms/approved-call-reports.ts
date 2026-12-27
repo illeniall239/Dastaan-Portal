@@ -7,6 +7,7 @@
  *  - Legacy approvals (where evaluation_logs row was never created/updated)
  */
 import { MANDATORY_APPROVER_EMAILS } from "@/lib/approvals/config";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 export async function getApprovedCallReportIds(
   adminClient: ReturnType<typeof import("@/lib/supabase/admin").createAdminClient>
@@ -37,11 +38,14 @@ export async function getApprovedCallReportIds(
   }
 
   // 4. Fetch positive evaluator_forms from team heads as implicit third approval
-  const { data: positiveEvals } = await adminClient
+  // Every page: the forms pass 1000 rows in time (a failed read leaves the list empty, as before)
+  const positiveEvals = await fetchAll<{ call_report_id: string; evaluator_id: string }>((from, to) => adminClient
     .from("evaluator_forms")
     .select("call_report_id, evaluator_id")
     .eq("decision", "approve")
-    .not("submitted_at", "is", null);
+    .not("submitted_at", "is", null)
+    .order("id")
+    .range(from, to)).catch(() => null);
 
   // 5. Identify which evaluators are team heads
   const evalIds = [...new Set((positiveEvals || []).map((e) => e.evaluator_id))];

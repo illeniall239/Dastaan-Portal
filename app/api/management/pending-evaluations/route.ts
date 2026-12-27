@@ -5,6 +5,7 @@ import { RateLimitPresets } from "@/lib/rate-limit-redis";
 import { logger } from "@/lib/logger";
 import { CACHE_DURATION, createCacheControl } from '@/lib/constants';
 import { requireApiAuth } from "@/lib/api/auth";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 /**
  * GET /api/management/pending-evaluations
@@ -32,9 +33,12 @@ export async function GET(request: NextRequest) {
     }
 
     // All evaluated call report ids (any evaluation type)
-    const { data: evaluated, error: evalError } = await adminClient
+    // Every page: the forms pass 1000 rows in time
+    const { data: evaluated, error: evalError } = await fetchAll<{ call_report_id: string }>((from, to) => adminClient
       .from("evaluator_forms")
-      .select("call_report_id");
+      .select("call_report_id")
+      .order("id")
+      .range(from, to)).then((data) => ({ data, error: null }), (error: Error) => ({ data: null, error }));
 
     if (evalError) {
       throw new Error(`Failed to fetch evaluations: ${evalError.message}`);

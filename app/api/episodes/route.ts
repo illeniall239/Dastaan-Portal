@@ -21,7 +21,7 @@ import {
   internalError,
 } from "@/lib/api/errors";
 import { mustEvaluateOnUpload } from "@/lib/episodes/permissions";
-import { fetchAll } from "@/lib/supabase/fetch-all";
+import { fetchAll, fetchIn } from "@/lib/supabase/fetch-all";
 import { z } from "zod";
 import { loggedEpisodeEvaluationSchema, episodicEvaluationRow, notifyEpisodicEvaluation, evaluationRequiredMessage } from "@/lib/evaluations/evaluate-on-log";
 
@@ -539,11 +539,15 @@ export async function GET(request: NextRequest) {
 
       // Server-side search: filter projects by call_report fields before pagination
       if (searchTerm && orderedProjectIds.length > 0) {
-        const { data: matchingReports } = await createAdminClient()
+        // Every project with episodes is passed: read the ids in chunks (a long .in() overflows the URL)
+        const admin = createAdminClient();
+        const matchingReports = await fetchIn<{ id: string }>(orderedProjectIds, (chunk, f, t) => admin
           .from("call_reports")
           .select("id")
-          .in("id", orderedProjectIds)
-          .or(`working_title.ilike.%${searchTerm}%,writer_name.ilike.%${searchTerm}%`);
+          .in("id", chunk)
+          .or(`working_title.ilike.%${searchTerm}%,writer_name.ilike.%${searchTerm}%`)
+          .order("id")
+          .range(f, t)).catch(() => null);
 
         const matchingIds = new Set((matchingReports || []).map((r: { id: string }) => r.id));
         orderedProjectIds = orderedProjectIds.filter(id => matchingIds.has(id));
@@ -679,14 +683,17 @@ export async function GET(request: NextRequest) {
         sharedEvaluations ? admin.from("teams").select("id, team_type") : null,
         sharedEvaluations ? admin.from("users").select("id, team_id") : null,
         !includeEvaluationStatus ? null
-          : sharedEvaluations
-            ? supabase.from("episodic_evaluations").select("episode_id, evaluator_id, evaluator:users!evaluator_id(name, role)").in("episode_id", episodeIds)
-            : supabase.from("episodic_evaluations").select("episode_id").eq("evaluator_id", user.id).in("episode_id", episodeIds),
-        supabase
+          : fetchIn<any>(episodeIds, (chunk, f, t) => (sharedEvaluations
+            ? supabase.from("episodic_evaluations").select("episode_id, evaluator_id, evaluator:users!evaluator_id(name, role)").in("episode_id", chunk)
+            : supabase.from("episodic_evaluations").select("episode_id").eq("evaluator_id", user.id).in("episode_id", chunk)
+          ).order("id").range(f, t)).then((data) => ({ data }), () => ({ data: null })),
+        fetchIn<any>(episodeIds, (chunk, f, t) => supabase
           .from("episode_revisions")
           .select("episode_id, attachment_url, attachment_name, attachment_type, revision_number, initial_assessment, assessor:users!assessed_by(name)")
-          .in("episode_id", episodeIds)
-          .order("revision_number", { ascending: false }),
+          .in("episode_id", chunk)
+          .order("revision_number", { ascending: false })
+          .order("id")
+          .range(f, t)).then((data) => ({ data }), () => ({ data: null })),
       ]);
 
       if (sharedEvaluations) {
@@ -717,6 +724,8 @@ export async function GET(request: NextRequest) {
           latestRevisionMap[r.episode_id] = {
             attachment_url: r.attachment_url,
             attachment_name: r.attachment_name,
+        // Chunked id lists (a long .in() overflows the URL) and paged reads (a page holds at most 1000 rows);
+        // a failed read still leaves the list empty, as before
             attachment_type: r.attachment_type,
             revision_number: r.revision_number,
             initial_assessment: r.initial_assessment,

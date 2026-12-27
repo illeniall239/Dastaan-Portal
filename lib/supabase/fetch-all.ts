@@ -10,3 +10,11 @@ export async function fetchAll<T>(page: (from: number, to: number) => PromiseLik
     if (!data || data.length < size) return out;
   }
 }
+
+// A long .in() id list overflows the request URL (~375 uuids fails), so read the ids in chunks.
+// Each chunk is paged with fetchAll; `page` gets the chunk plus the range and must keep a stable order.
+export async function fetchIn<T>(ids: string[], page: (chunk: string[], from: number, to: number) => PromiseLike<{ data: T[] | null; error: any }>, size = 200): Promise<T[]> {
+  const chunks: string[][] = [];
+  for (let i = 0; i < ids.length; i += size) chunks.push(ids.slice(i, i + size));
+  return (await Promise.all(chunks.map((chunk) => fetchAll<T>((from, to) => page(chunk, from, to))))).flat();
+}

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireApiAuth } from "@/lib/api/auth";
 import { PKT_TIME_ZONE } from "@/lib/utils/format-date";
-import { fetchAll } from "@/lib/supabase/fetch-all";
+import { fetchAll, fetchIn } from "@/lib/supabase/fetch-all";
 
 export const dynamic = "force-dynamic";
 
@@ -104,10 +104,12 @@ export async function GET(request: NextRequest) {
     )];
     const crTitleMap = new Map<string, string>();
     if (epCallReportIds.length) {
-      const { data: crTitles } = await supabase
+      // Read in chunks: a long .in() id list overflows the URL (a failed read leaves the titles out, as before)
+      const crTitles = await fetchIn(epCallReportIds as string[], (chunk, f, t) => supabase
         .from("call_reports")
         .select("id, working_title")
-        .in("id", epCallReportIds);
+        .in("id", chunk)
+        .order("id").range(f, t)).catch(() => null);
       (crTitles ?? []).forEach((c: any) => crTitleMap.set(c.id, c.working_title));
     }
 

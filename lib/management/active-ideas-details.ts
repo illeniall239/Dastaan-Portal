@@ -1,4 +1,5 @@
 import { createAdminClient } from '@/lib/supabase/admin';
+import { fetchAll } from '@/lib/supabase/fetch-all';
 import { handleError } from '@/lib/errors';
 import { getProjectRatings } from '@/lib/management/project-ratings-server';
 
@@ -149,10 +150,13 @@ export async function getActiveIdeasByGenre(
 
     // Fetch descriptive evaluation completeness per call report
     const descMap = new Map<string, any>();
-    const { data: rawEvals } = await supabase
+    // Every page: the forms pass 1000 rows in time (a failed read leaves the list empty, as before)
+    const rawEvals = await fetchAll<any>((from, to) => supabase
       .from('evaluator_forms')
       .select('call_report_id, no_of_tracks, closing_remarks, themes_of_drama')
-      .not('submitted_at', 'is', null);
+      .not('submitted_at', 'is', null)
+      .order('id')
+      .range(from, to)).catch(() => null);
 
     // Commercial Positioning and Gender POV come only from the project (set at logging)
     const { data: projectTags } = await supabase

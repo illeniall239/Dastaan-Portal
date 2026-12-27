@@ -13,7 +13,7 @@ import { formatDateTime } from "@/lib/utils/format-date";
 import { SlotDistributionChart, GenreDistributionChart, ContentTypeChart } from "@/components/evaluator/score-distribution-chart";
 import type { ChartProject } from "@/components/evaluator/score-distribution-chart";
 import { AssessmentVsEvaluationChart } from "@/components/content-department/assessment-vs-evaluation-chart";
-import { fetchAll } from "@/lib/supabase/fetch-all";
+import { fetchAll, fetchIn } from "@/lib/supabase/fetch-all";
 
 // Add Next.js caching - revalidate every 30 seconds
 export const revalidate = 300; // 5 minutes for better performance
@@ -116,16 +116,18 @@ async function DashboardContent({ userId, userRole, teamId }: { userId: string; 
     const crInitialMap = new Map(crs.filter((cr: any) => cr.overall_rating != null).map((cr: any) => [cr.id, cr.overall_rating]));
 
     // Parallel: evaluator_forms (slots + scores) + episodes
+    // The project ids go in chunks (a long .in() overflows the URL) and every page is read
     const [formsRes, episodesRes2] = await Promise.all([
-      adminClient
+      fetchIn(crIds, (chunk, f, t) => adminClient
         .from("evaluator_forms")
         .select("call_report_id, slot, average_score, submitted_at")
-        .in("call_report_id", crIds)
-        .not("submitted_at", "is", null),
-      fetchAll((f, t) => adminClient
+        .in("call_report_id", chunk)
+        .not("submitted_at", "is", null)
+        .order("id").range(f, t)).then((data) => ({ data }), () => ({ data: null })),
+      fetchIn(crIds, (chunk, f, t) => adminClient
         .from("episodes")
         .select("id, call_report_id, episode_number, initial_assessment").is("archived_at", null)
-        .in("call_report_id", crIds)
+        .in("call_report_id", chunk)
         .eq("is_current", true)
         .order("episode_number", { ascending: true }).order("id").range(f, t)).then((data) => ({ data })),
     ]);

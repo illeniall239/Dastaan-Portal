@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/client";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 import type { DetailedOneLinerFormData, UpdateDetailedOneLinerFormData } from "@/lib/validations/detailed-one-liner";
 import type { DetailedOneLinerWithDetails } from "@/types";
 
@@ -68,17 +69,17 @@ export async function updateDetailedOneLinerClient(
 export async function getAvailableCallReportsClient() {
   const supabase = createClient();
 
-  // Get all call reports
-  const { data: callReports, error } = await supabase
+  // Get all call reports (every page, so older projects can be picked too)
+  const callReports = await fetchAll((from, to) => supabase
     .from("call_reports")
     .select("id, call_report_id, working_title, writer_name, meeting_date")
     .eq("meeting_type", "call_report")
     .order("meeting_date", { ascending: false })
-    .limit(100);
-
-  if (error) {
+    .order("id")
+    .range(from, to)
+  ).catch(() => {
     throw new Error("Failed to fetch stories");
-  }
+  });
 
   // Get all call reports that already have a detailed one-liner
   const { data: existingOneLiners } = await supabase

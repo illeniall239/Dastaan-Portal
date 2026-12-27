@@ -10,6 +10,7 @@
  */
 
 import { createClient } from '@/lib/supabase/server';
+import { fetchAll } from '@/lib/supabase/fetch-all';
 import type { FeedbackTimelineItem, FeedbackTimelineStats, TeamType, UserRole } from '@/types';
 
 /**
@@ -75,7 +76,8 @@ function transformToTimelineItem(row: any): FeedbackTimelineItem {
 export async function getFeedbackTimeline(): Promise<FeedbackTimelineItem[]> {
   const supabase = await createClient();
 
-  const { data, error } = await supabase
+  // Every page: the forms pass 1000 rows in time
+  const { data, error } = await fetchAll<any>((from, to) => supabase
     .from('evaluator_forms')
     .select(`
       id,
@@ -107,7 +109,9 @@ export async function getFeedbackTimeline(): Promise<FeedbackTimelineItem[]> {
       )
     `)
     .not('submitted_at', 'is', null)
-    .order('submitted_at', { ascending: false });
+    .order('submitted_at', { ascending: false })
+    .order('id')
+    .range(from, to)).then((data) => ({ data, error: null }), (error: Error) => ({ data: null, error }));
 
   if (error) {
     console.error('Error fetching feedback timeline:', error);
@@ -132,7 +136,8 @@ export async function getFeedbackTimelineStats(): Promise<FeedbackTimelineStats>
 
   // Fetch evaluator forms and call reports in parallel
   const [formsResult, callReportsResult] = await Promise.all([
-    supabase
+    // Every page: the forms pass 1000 rows in time
+    fetchAll<any>((from, to) => supabase
       .from('evaluator_forms')
       .select(`
         id,
@@ -143,7 +148,9 @@ export async function getFeedbackTimelineStats(): Promise<FeedbackTimelineStats>
         call_report:call_reports!call_report_id (
           created_at
         )
-      `),
+      `)
+      .order('id')
+      .range(from, to)).then((data) => ({ data, error: null }), (error: Error) => ({ data: null, error })),
     supabase
       .from('call_reports')
       .select('id'),

@@ -36,6 +36,7 @@ import { ErrorBoundary } from "@/components/errors/error-boundary";
 import { SectionErrorFallback } from "@/components/errors/section-error-fallback";
 import { MANDATORY_APPROVER_EMAILS } from "@/lib/approvals/config";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { fetchAll, fetchIn } from "@/lib/supabase/fetch-all";
 
 
 // Add Next.js caching
@@ -67,21 +68,26 @@ export default async function ManagementDashboard({
       ? (async () => {
           try {
             const adminClient = createAdminClient();
-            const { data: viewRows } = await adminClient
+            // Every page, and the evaluated ids in chunks (a long .in() overflows the URL)
+            const viewRows = await fetchAll((from, to) => adminClient
               .from("call_report_evaluations_with_type")
               .select("call_report_id")
-              .not("call_report_id", "is", null);
+              .not("call_report_id", "is", null)
+              .order("id")
+              .range(from, to));
 
             const evaluatedIds = [
               ...new Set((viewRows || []).map((r: any) => r.call_report_id as string)),
             ];
             if (evaluatedIds.length === 0) return 0;
 
-            const { data: myApprovals } = await adminClient
+            const myApprovals = await fetchIn(evaluatedIds, (chunk, from, to) => adminClient
               .from("story_approvals")
               .select("call_report_id")
               .eq("user_id", user.id)
-              .in("call_report_id", evaluatedIds);
+              .in("call_report_id", chunk)
+              .order("id")
+              .range(from, to));
 
             const myApprovedIds = new Set((myApprovals || []).map((a: any) => a.call_report_id));
             return evaluatedIds.filter((id) => !myApprovedIds.has(id)).length;

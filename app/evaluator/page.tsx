@@ -24,7 +24,7 @@ import { getProductionMetrics } from "@/lib/production-metrics/server";
 import { TeamBadge } from "@/components/shared/team-badge";
 import { SlotDistributionChart, GenreDistributionChart, ContentTypeChart } from "@/components/evaluator/score-distribution-chart";
 import { ScoreTrendChart } from "@/components/evaluator/score-trend-chart";
-import { fetchAll } from "@/lib/supabase/fetch-all";
+import { fetchAll, fetchIn } from "@/lib/supabase/fetch-all";
 import { countTeamEpisodes } from "@/lib/evaluations/team-versions";
 
 // Add Next.js caching - revalidate every 5 minutes (300 seconds)
@@ -266,12 +266,14 @@ async function DashboardContent({ userId, userRole, teamId }: { userId: string; 
       const ids = crs.map((r: any) => r.id);
 
       // Get slot from evaluator_forms (one per call_report, pick latest)
-      const { data: forms } = await adminClient
+      // Project ids in chunks (a long .in() overflows the URL), every page; a failed read leaves it empty, as before
+      const forms = await fetchIn(ids, (chunk, f, t) => adminClient
         .from("evaluator_forms")
         .select("call_report_id, slot")
-        .in("call_report_id", ids)
+        .in("call_report_id", chunk)
         .not("submitted_at", "is", null)
-        .not("slot", "is", null);
+        .not("slot", "is", null)
+        .order("id").range(f, t)).catch(() => null);
 
       const slotMap: Record<string, string> = {};
       for (const f of (forms || []) as any[]) {
@@ -329,18 +331,20 @@ async function DashboardContent({ userId, userRole, teamId }: { userId: string; 
       }
 
       // Fetch one-liner evals
-      const { data: forms } = await adminClient
+      // Project ids in chunks (a long .in() overflows the URL), every page; a failed read leaves it empty, as before
+      const forms = await fetchIn(ids, (chunk, f, t) => adminClient
         .from("evaluator_forms")
         .select("call_report_id, average_score, evaluator:users!evaluator_id(team_id)")
-        .in("call_report_id", ids)
+        .in("call_report_id", chunk)
         .not("submitted_at", "is", null)
-        .not("average_score", "is", null);
+        .not("average_score", "is", null)
+        .order("id").range(f, t)).catch(() => null);
 
       // Fetch episodes for these call reports
-      const episodes = await fetchAll<any>((f, t) => adminClient
+      const episodes = await fetchIn<any>(ids, (chunk, f, t) => adminClient
         .from("episodes")
         .select("id, call_report_id, episode_number").is("archived_at", null)
-        .in("call_report_id", ids)
+        .in("call_report_id", chunk)
         .eq("is_current", true).order("id").range(f, t));
 
       const epIds = new Set(episodes.map((e: any) => e.id));

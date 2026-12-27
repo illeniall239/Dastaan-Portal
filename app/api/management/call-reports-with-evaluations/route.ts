@@ -8,6 +8,7 @@ import { RateLimitPresets } from "@/lib/rate-limit-redis";
 import { logger } from "@/lib/logger";
 import { CACHE_DURATION, createCacheControl } from '@/lib/constants';
 import { requireApiAuth } from "@/lib/api/auth";
+import { fetchAll, fetchIn } from "@/lib/supabase/fetch-all";
 
 export async function GET(request: NextRequest) {
   try {
@@ -28,20 +29,20 @@ export async function GET(request: NextRequest) {
 
     // Get all call reports that have evaluations
     // We query the call_report_evaluations_with_type view to get unique call_report_ids
-    let idsQuery = adminClient
-      .from("call_report_evaluations_with_type")
-      .select("call_report_id")
-      .order("created_at", { ascending: false });
+    // Every page: the evaluations pass 1000 rows in time
+    const callReportIds = await fetchAll<{ call_report_id: string }>((from, to) => {
+      let idsQuery = adminClient
+        .from("call_report_evaluations_with_type")
+        .select("call_report_id")
+        .order("created_at", { ascending: false });
 
-    if (filterCallReportId) {
-      idsQuery = idsQuery.eq("call_report_id", filterCallReportId);
-    }
-
-    const { data: callReportIds, error: idsError } = await idsQuery;
-
-    if (idsError) {
-      throw new Error(`Failed to fetch call report IDs: ${idsError.message}`);
-    }
+      if (filterCallReportId) {
+        idsQuery = idsQuery.eq("call_report_id", filterCallReportId);
+      }
+      return idsQuery.order("id").range(from, to);
+    }).catch((e: Error) => {
+      throw new Error(`Failed to fetch call report IDs: ${e.message}`);
+    });
 
     // Get unique call report IDs
     const uniqueCallReportIds = [...new Set(callReportIds?.map(item => item.call_report_id) || [])];
@@ -60,8 +61,12 @@ export async function GET(request: NextRequest) {
       );
     }
 
+    // The id list is every evaluated project, so the reads below take it in chunks (a long .in()
+    // overflows the URL) and read every page, then restore newest-first order
+    const newestFirst = (a: any, b: any) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? ""));
+
     // Fetch call report details for these IDs
-    const { data: callReportsData, error: callReportsError } = await adminClient
+    const { data: callReportsData, error: callReportsError } = await fetchIn<any>(uniqueCallReportIds, (chunk, from, to) => adminClient
       .from("call_reports")
       .select(`
         id,
@@ -74,19 +79,23 @@ export async function GET(request: NextRequest) {
         overall_rating,
         average_initial_assessment
       `)
-      .in("id", uniqueCallReportIds)
-      .order("created_at", { ascending: false });
+      .in("id", chunk)
+      .order("created_at", { ascending: false })
+      .order("id")
+      .range(from, to)).then((data) => ({ data: data.sort(newestFirst), error: null }), (e: Error) => ({ data: null, error: e }));
 
     if (callReportsError) {
       throw new Error(`Failed to fetch call reports: ${callReportsError.message}`);
     }
 
     // OPTIMIZATION: Fetch all evaluations in a single query instead of N queries
-    const { data: allEvaluations, error: evaluationsError } = await adminClient
+    const { data: allEvaluations, error: evaluationsError } = await fetchIn<any>(uniqueCallReportIds, (chunk, from, to) => adminClient
       .from("call_report_evaluations_with_type")
       .select("*")
-      .in("call_report_id", uniqueCallReportIds)
-      .order("created_at", { ascending: false });
+      .in("call_report_id", chunk)
+      .order("created_at", { ascending: false })
+      .order("id")
+      .range(from, to)).then((data) => ({ data: data.sort(newestFirst), error: null }), (e: Error) => ({ data: null, error: e }));
 
     // Feedback Communication (pasted email + attachments) isn't in the view
     await mergeEvaluationFeedback(adminClient, "evaluator_forms", "call_report_id", uniqueCallReportIds, allEvaluations || []);
@@ -106,11 +115,13 @@ export async function GET(request: NextRequest) {
     });
 
     // Batch-fetch attachments for all call reports
-    const { data: attachmentRows } = await adminClient
+    const attachmentRows = await fetchIn<any>(uniqueCallReportIds, (chunk, from, to) => adminClient
       .from("attachments")
       .select("id, entity_id, file_name, file_path")
       .eq("entity_type", "call_report")
-      .in("entity_id", uniqueCallReportIds);
+      .in("entity_id", chunk)
+      .order("id")
+      .range(from, to)).catch(() => []);
 
     const attachmentsByCallReport = new Map<string, { id: string; fileName: string; filePath: string }[]>();
     for (const att of attachmentRows || []) {

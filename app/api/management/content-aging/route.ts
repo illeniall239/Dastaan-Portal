@@ -7,7 +7,7 @@ import { logger } from "@/lib/logger";
 import { applyRateLimit } from "@/lib/api-middleware";
 import { RateLimitPresets } from "@/lib/rate-limit-redis";
 import { PKT_TIME_ZONE } from "@/lib/utils/format-date";
-import { fetchAll } from "@/lib/supabase/fetch-all";
+import { fetchAll, fetchIn } from "@/lib/supabase/fetch-all";
 
 export const dynamic = "force-dynamic";
 
@@ -125,21 +125,24 @@ export async function GET(request: NextRequest) {
 
     const reportIds = callReports.map((r) => r.id);
 
+    // Every active project's id is passed below, so those reads take the ids in chunks (a long .in()
+    // overflows the URL) and read every page; a failed read leaves its list empty, as before
     // 1b. Fetch writer commitments for these call reports
-    const { data: commitments } = await admin
+    const commitments = await fetchIn<any>(reportIds, (chunk, f, t) => admin
       .from("writer_commitments")
       .select("call_report_id, commitment_schedule, commitment_schedule_custom, commitment_type, project_initiation_date, revised_commitment_date, delay_notes")
-      .in("call_report_id", reportIds);
+      .in("call_report_id", chunk)
+      .order("id").range(f, t)).catch(() => []);
 
     const commitmentMap = Object.fromEntries(
       (commitments || []).map((c: any) => [c.call_report_id, c])
     );
 
     // 2. Fetch episodes for these call reports
-    const episodes = await fetchAll<any>((f, t) => admin
+    const episodes = await fetchIn<any>(reportIds, (chunk, f, t) => admin
       .from("episodes")
       .select("id, call_report_id, episode_number, created_at, original_submission_date").is("archived_at", null)
-      .in("call_report_id", reportIds)
+      .in("call_report_id", chunk)
       .eq("is_current", true)
       .order("episode_number", { ascending: true }).order("id").range(f, t));
 
@@ -167,21 +170,23 @@ export async function GET(request: NextRequest) {
       .order("id").range(f, t))).filter((e) => episodeIds.has(e.episode_id));
 
     // 4. Fetch negotiations
-    const { data: negotiations } = await admin
+    const negotiations = await fetchIn<any>(reportIds, (chunk, f, t) => admin
       .from("negotiations")
       .select("call_report_id, agreed_price, proposed_price, payment_structure, project_start_date, estimated_episodes, expected_completion_date")
-      .in("call_report_id", reportIds)
-      .not("call_report_id", "is", null);
+      .in("call_report_id", chunk)
+      .not("call_report_id", "is", null)
+      .order("id").range(f, t)).catch(() => []);
 
     // 4b. Fetch per-evaluator one-liner grades from evaluator_forms (submitted only)
-    const { data: oneLinerAssessments } = await admin
+    const oneLinerAssessments = await fetchIn<any>(reportIds, (chunk, f, t) => admin
       .from("evaluator_forms")
       .select(`
         call_report_id, evaluator_id, average_score,
         assessor:users!evaluator_id(id, name, email, role)
       `)
-      .in("call_report_id", reportIds)
-      .not("submitted_at", "is", null);
+      .in("call_report_id", chunk)
+      .not("submitted_at", "is", null)
+      .order("id").range(f, t)).catch(() => []);
 
     // --- Build lookup maps ---
     const epsByReport = new Map<string, any[]>();

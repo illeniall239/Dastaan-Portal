@@ -7,7 +7,7 @@ import {
 import { logger } from "@/lib/logger";
 import { MANDATORY_APPROVER_EMAILS } from "@/lib/approvals/config";
 import { PKT_TIME_ZONE } from "@/lib/utils/format-date";
-import { fetchAll } from "@/lib/supabase/fetch-all";
+import { fetchIn } from "@/lib/supabase/fetch-all";
 
 export interface MeetingWriter {
   writer_id: string;
@@ -427,22 +427,27 @@ export async function getAllCallReports() {
   if (data && data.length > 0) {
     const reportIds = data.map((r: any) => r.id);
 
+    // Every project's id is passed, so each read takes the ids in chunks (a long .in() overflows the
+    // URL) and reads every page; a project's rows all land in one chunk, so per-project order holds
     const [revisionRes, episodeRes, approvalRes] = await Promise.all([
-      supabase
+      fetchIn<any>(reportIds, (chunk, f, t) => supabase
         .from("call_report_revisions")
         .select("call_report_id, revision_number, comment, created_at, original_submission_date")
-        .in("call_report_id", reportIds)
-        .order("revision_number", { ascending: false }),
-      fetchAll((f, t) => supabase
+        .in("call_report_id", chunk)
+        .order("revision_number", { ascending: false }).order("id").range(f, t))
+        .then((data) => ({ data, error: null as any }), (error) => ({ data: null, error })),
+      fetchIn<any>(reportIds, (chunk, f, t) => supabase
         .from("episodes")
         .select("call_report_id, episode_number, initial_assessment, average_initial_assessment, assessment_count, logged_by_user:users!logged_by(name)").is("archived_at", null)
-        .in("call_report_id", reportIds)
+        .in("call_report_id", chunk)
         .order("episode_number", { ascending: true }).order("id").range(f, t))
         .then((data) => ({ data, error: null as any }), (error) => ({ data: null, error })),
-      supabase
+      fetchIn<any>(reportIds, (chunk, f, t) => supabase
         .from("story_approvals")
         .select("call_report_id, decision, approver_type, user:users!user_id(email, name)")
-        .in("call_report_id", reportIds),
+        .in("call_report_id", chunk)
+        .order("id").range(f, t))
+        .then((data) => ({ data, error: null as any }), (error) => ({ data: null, error })),
     ]);
 
     // Process revisions

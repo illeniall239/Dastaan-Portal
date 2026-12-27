@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server';
+import { fetchIn } from '@/lib/supabase/fetch-all';
 
 // Type definitions for team work items
 type TeamMember = {
@@ -104,12 +105,15 @@ export async function getTeamWorkItems(teamId: string): Promise<TeamWorkItems> {
 
   // Get episodes linked to these call reports
   const crIds = (callReports || []).map(cr => cr.id);
+  // Every page (a team's episodes pass 1000 in time); a failed read leaves the list empty, as before
   const { data: episodes } = crIds.length > 0
-    ? await supabase
+    ? await fetchIn<any>(crIds, (chunk, f, t) => supabase
       .from('episodes')
       .select('id, episode_number, title, call_report_id, initial_assessment, average_initial_assessment, assessment_count').is('archived_at', null)
-      .in('call_report_id', crIds)
+      .in('call_report_id', chunk)
       .order('episode_number')
+      .order('id')
+      .range(f, t)).then((data) => ({ data }), () => ({ data: null }))
     : { data: [] };
 
   // Group episodes by call_report_id

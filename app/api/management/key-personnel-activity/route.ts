@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { fetchAll } from "@/lib/supabase/fetch-all";
+import { fetchAll, fetchIn } from "@/lib/supabase/fetch-all";
 
 export const dynamic = "force-dynamic";
 
@@ -66,11 +66,13 @@ export async function GET(request: NextRequest) {
       { data: sessions },
       { data: viewRows },
     ] = await Promise.all([
-      admin
+      // Every page: these reads pass 1000 rows in time (a failed read leaves the list empty, as before)
+      fetchAll((f, t) => admin
         .from("evaluator_forms")
         .select("id, evaluator_id, submitted_at")
         .in("evaluator_id", userIds)
-        .not("submitted_at", "is", null),
+        .not("submitted_at", "is", null)
+        .order("id").range(f, t)).then((data) => ({ data }), () => ({ data: null })),
       fetchAll((f, t) => admin
         .from("episodic_evaluations")
         .select("episode_id, evaluator_id, submitted_at").order("id").range(f, t)).then((data) => ({ data })),
@@ -79,22 +81,24 @@ export async function GET(request: NextRequest) {
         .select("user_id, login_at, last_seen_at, logout_at, active_minutes")
         .in("user_id", userIds)
         .order("login_at", { ascending: false }).order("id").range(f, t)).then((data) => ({ data })),
-      admin
+      fetchAll((f, t) => admin
         .from("call_report_evaluations_with_type")
         .select("call_report_id")
-        .not("call_report_id", "is", null),
+        .not("call_report_id", "is", null)
+        .order("id").range(f, t)).then((data) => ({ data }), () => ({ data: null })),
     ]);
 
     const evaluatedIds = [...new Set((viewRows || []).map((r: any) => r.call_report_id as string))];
 
     let approvals: any[] | null = null;
     if (evaluatedIds.length > 0 && userIds.length > 0) {
-      const { data } = await admin
+      // Every evaluated project's id: read in chunks (a long .in() overflows the URL)
+      approvals = await fetchIn(evaluatedIds, (chunk, f, t) => admin
         .from("story_approvals")
         .select("user_id, call_report_id")
         .in("user_id", userIds)
-        .in("call_report_id", evaluatedIds);
-      approvals = data;
+        .in("call_report_id", chunk)
+        .order("id").range(f, t)).catch(() => null);
     }
 
     const approvalsByUser: Record<string, Set<string>> = {};

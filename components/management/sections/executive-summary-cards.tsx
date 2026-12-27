@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
 import { FileText, DollarSign, Briefcase, AlertTriangle, Activity, Clock, Loader2 } from "lucide-react";
 
 interface SummaryData {
@@ -33,9 +34,12 @@ const METRIC_LABELS: Record<string, string> = {
   pending_approvals: "Approval Tracking",
 };
 
+const DRILL_DOWN_PAGE_SIZE = 50;
+
 function DrillDownDialog({ metric, onClose }: { metric: string; onClose: () => void }) {
   const [data, setData] = useState<{ columns: { key: string; label: string }[]; rows: Record<string, any>[] } | null>(null);
   const [loading, setLoading] = useState(true);
+  const [visibleCount, setVisibleCount] = useState(DRILL_DOWN_PAGE_SIZE);
   const fetched = useRef(false);
 
   useEffect(() => {
@@ -66,7 +70,9 @@ function DrillDownDialog({ metric, onClose }: { metric: string; onClose: () => v
           <div className="text-center py-12 text-gray-400 text-sm">No items found</div>
         ) : (
           <div className="overflow-auto flex-1 -mx-6 px-6">
-            <div className="text-xs text-gray-500 mb-2">{data.rows.length} item{data.rows.length !== 1 ? "s" : ""}</div>
+            <div className="text-xs text-gray-500 mb-2">
+              Showing {Math.min(visibleCount, data.rows.length)} of {data.rows.length} item{data.rows.length !== 1 ? "s" : ""}
+            </div>
             <table className="w-full text-xs">
               <thead className="sticky top-0">
                 <tr className="border-b border-gray-200 bg-gray-50">
@@ -78,7 +84,7 @@ function DrillDownDialog({ metric, onClose }: { metric: string; onClose: () => v
                 </tr>
               </thead>
               <tbody>
-                {data.rows.map((row, i) => (
+                {data.rows.slice(0, visibleCount).map((row, i) => (
                   <tr key={i} className="border-b border-gray-50 last:border-0 hover:bg-gray-50/50">
                     {data.columns.map((col) => (
                       <td key={col.key} className="py-1.5 px-3 text-gray-700 whitespace-nowrap">
@@ -89,6 +95,18 @@ function DrillDownDialog({ metric, onClose }: { metric: string; onClose: () => v
                 ))}
               </tbody>
             </table>
+            {visibleCount < data.rows.length && (
+              <div className="flex justify-center py-3 border-t">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-sm text-[#224794]"
+                  onClick={() => setVisibleCount((v) => v + DRILL_DOWN_PAGE_SIZE)}
+                >
+                  Load more
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </DialogContent>

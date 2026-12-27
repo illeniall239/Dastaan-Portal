@@ -173,8 +173,7 @@ export default function LogEpisodesPage() {
             )
           `)
           .eq("meeting_type", "call_report")
-          .order("created_at", { ascending: false })
-          .limit(100);
+          .order("created_at", { ascending: false });
 
         if (!currentUser?.team_id) {
           setCallReports([]);

@@ -1,5 +1,5 @@
 import { createAdminClient } from "@/lib/supabase/admin";
-import { fetchAll } from "@/lib/supabase/fetch-all";
+import { fetchAll, fetchIn } from "@/lib/supabase/fetch-all";
 
 const ONELINER_CRITERIA = [
   { label: "Conflict of Content",  scoreKey: "conflict_of_content_score",   commentKey: "conflict_of_content_comment" },
@@ -70,8 +70,10 @@ export async function getTeamFeedbackStories(teamId: string | null) {
     globalUserIds.add(u.id);
   }
 
+  // Every project's id is passed below, so those reads take the ids in chunks (a long .in() overflows
+  // the URL) and read every page; a failed read leaves its list empty, as before
   // One-liner evaluations (evaluator_forms)
-  const { data: forms } = await admin
+  const forms = await fetchIn<any>(reportIds, (chunk, f, t) => admin
     .from("evaluator_forms")
     .select(`
       id, call_report_id, evaluator_id, average_score,
@@ -84,14 +86,15 @@ export async function getTeamFeedbackStories(teamId: string | null) {
       first_2_eps_required, target_writer, per_ep_price_range, slot, delay_reason,
       evaluator:users!evaluator_id(id, name, role)
     `)
-    .in("call_report_id", reportIds)
-    .not("submitted_at", "is", null);
+    .in("call_report_id", chunk)
+    .not("submitted_at", "is", null)
+    .order("id").range(f, t)).catch(() => null);
 
   // Episodes for these call reports
-  const episodes = await fetchAll<any>((f, t) => admin
+  const episodes = await fetchIn<any>(reportIds, (chunk, f, t) => admin
     .from("episodes")
     .select("id, call_report_id, episode_number").is("archived_at", null)
-    .in("call_report_id", reportIds)
+    .in("call_report_id", chunk)
     .eq("is_current", true)
     .order("episode_number", { ascending: true }).order("id").range(f, t));
 
@@ -143,23 +146,25 @@ export async function getTeamFeedbackStories(teamId: string | null) {
   }
 
   // Programmer feedback notes (with attachments)
-  const { data: programmerFeedbackRows } = await admin
+  const programmerFeedbackRows = (await fetchIn<any>(reportIds, (chunk, f, t) => admin
     .from("programmer_feedback")
     .select(`
       id, call_report_id, feedback_date, content, created_at,
       programmer:users!programmer_id(name)
     `)
-    .in("call_report_id", reportIds)
-    .order("feedback_date", { ascending: false });
+    .in("call_report_id", chunk)
+    .order("feedback_date", { ascending: false })
+    .order("id").range(f, t)).catch(() => [])).sort((a, b) => String(b.feedback_date ?? "").localeCompare(String(a.feedback_date ?? "")));
 
   const pfIds = (programmerFeedbackRows || []).map((r: any) => r.id);
   const pfAttachmentsByEntry: Record<string, any[]> = {};
   if (pfIds.length > 0) {
-    const { data: pfAtts } = await admin
+    const pfAtts = await fetchIn<any>(pfIds, (chunk, f, t) => admin
       .from("attachments")
       .select("id, entity_id, file_name, file_path, file_type")
       .eq("entity_type", "programmer_feedback")
-      .in("entity_id", pfIds);
+      .in("entity_id", chunk)
+      .order("id").range(f, t)).catch(() => null);
     for (const att of pfAtts || []) {
       if (!pfAttachmentsByEntry[att.entity_id]) pfAttachmentsByEntry[att.entity_id] = [];
       pfAttachmentsByEntry[att.entity_id].push(att);

@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { fetchIn } from "@/lib/supabase/fetch-all";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Users, FileText, Star, Clock, Film, User, History } from "lucide-react";
@@ -93,14 +94,17 @@ export default async function EvaluatorTeamPage() {
 
   // Get episodes for all call reports (linked via call_report_id FK)
   const crIds = reports.map((r) => r.id);
+  // Read in pages (a team can pass 1000 episodes); a failed read leaves the list empty, as before
   const { data: episodes } = crIds.length
-    ? await admin
+    ? await fetchIn<any>(crIds, (chunk, f, t) => admin
         .from("episodes")
         .select(
           "id, call_report_id, episode_number, title, initial_assessment"
         ).is("archived_at", null)
-        .in("call_report_id", crIds)
+        .in("call_report_id", chunk)
         .order("episode_number")
+        .order("id")
+        .range(f, t)).then((data) => ({ data }), () => ({ data: null }))
     : { data: [] };
 
   const allEpisodes = (episodes || []) as any[];
@@ -133,12 +137,15 @@ export default async function EvaluatorTeamPage() {
 
   // Get episode revisions
   const allEpisodeIds = allEpisodes.map((e) => e.id);
+  // Chunked: a long .in() id list overflows the request URL (a failed read leaves the list empty, as before)
   const { data: episodeRevisions } = allEpisodeIds.length
-    ? await admin
+    ? await fetchIn<any>(allEpisodeIds, (chunk, f, t) => admin
         .from("episode_revisions")
         .select("episode_id, revision_number, comment, created_at, original_submission_date")
-        .in("episode_id", allEpisodeIds)
+        .in("episode_id", chunk)
         .order("revision_number", { ascending: false })
+        .order("id")
+        .range(f, t)).then((data) => ({ data }), () => ({ data: null }))
     : { data: [] };
 
   const revisionsByEpisode = new Map<string, { count: number; latest_comment: string | null; latest_date: string | null }>();
@@ -153,11 +160,15 @@ export default async function EvaluatorTeamPage() {
 
   // Get all initial assessments for call reports and episodes
   const allEntityIds = [...crIds, ...allEpisodes.map((e) => e.id)];
+  // Chunked: projects + every episode overflows the request URL. (initial_assessments is missing on
+  // production, so this read currently fails and leaves the list empty, as it always has.)
   const { data: assessments } = allEntityIds.length
-    ? await admin
+    ? await fetchIn<any>(allEntityIds, (chunk, f, t) => admin
         .from("initial_assessments")
         .select("entity_type, entity_id, assessor_id, score")
-        .in("entity_id", allEntityIds)
+        .in("entity_id", chunk)
+        .order("id")
+        .range(f, t)).then((data) => ({ data }), () => ({ data: null }))
     : { data: [] };
 
   const allAssessments = (assessments || []) as any[];

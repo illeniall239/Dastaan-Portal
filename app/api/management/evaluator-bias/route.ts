@@ -5,6 +5,7 @@ import { logger } from "@/lib/logger";
 import { applyRateLimit } from "@/lib/api-middleware";
 import { RateLimitPresets } from "@/lib/rate-limit-redis";
 import { getProjectRatings } from "@/lib/management/project-ratings-server";
+import { fetchAll, fetchIn } from "@/lib/supabase/fetch-all";
 
 export const dynamic = "force-dynamic";
 
@@ -101,25 +102,28 @@ export async function GET(request: NextRequest) {
 
     if (dimension === "writer") {
       // Writer dimension: join through call_report_writers → writers
-      let query = adminClient
-        .from("evaluator_forms")
-        .select(`
-          evaluator_id,
-          average_score,
-          call_report_id,
-          evaluator:users!evaluator_id(id, name),
-          call_report:call_reports!call_report_id(
-            call_report_writers(writer:writers(name))
-          )
-        `)
-        .not("average_score", "is", null)
-        .not("submitted_at", "is", null);
+      // Every page: the forms pass 1000 rows in time
+      const buildQuery = () => {
+        let query = adminClient
+          .from("evaluator_forms")
+          .select(`
+            evaluator_id,
+            average_score,
+            call_report_id,
+            evaluator:users!evaluator_id(id, name),
+            call_report:call_reports!call_report_id(
+              call_report_writers(writer:writers(name))
+            )
+          `)
+          .not("average_score", "is", null)
+          .not("submitted_at", "is", null);
 
-      if (from) query = query.gte("created_at", from);
-      if (to) query = query.lte("created_at", to + "T23:59:59");
+        if (from) query = query.gte("created_at", from);
+        if (to) query = query.lte("created_at", to + "T23:59:59");
+        return query;
+      };
 
-      const { data: evalData, error } = await query;
-      if (error) throw error;
+      const evalData = await fetchAll<any>((f, t) => buildQuery().order("id").range(f, t));
 
       // Expand: one row per writer per evaluator evaluation
       const expanded: RawRow[] = [];
@@ -165,22 +169,25 @@ export async function GET(request: NextRequest) {
       // Direct column dimensions
       const col = DIMENSION_COLUMN[dimension];
 
-      let query = adminClient
-        .from("evaluator_forms")
-        .select(`
-          evaluator_id,
-          average_score,
-          evaluator:users!evaluator_id(id, name),
-          call_report:call_reports!call_report_id(${col})
-        `)
-        .not("average_score", "is", null)
-        .not("submitted_at", "is", null);
+      // Every page: the forms pass 1000 rows in time
+      const buildQuery = () => {
+        let query = adminClient
+          .from("evaluator_forms")
+          .select(`
+            evaluator_id,
+            average_score,
+            evaluator:users!evaluator_id(id, name),
+            call_report:call_reports!call_report_id(${col})
+          `)
+          .not("average_score", "is", null)
+          .not("submitted_at", "is", null);
 
-      if (from) query = query.gte("created_at", from);
-      if (to) query = query.lte("created_at", to + "T23:59:59");
+        if (from) query = query.gte("created_at", from);
+        if (to) query = query.lte("created_at", to + "T23:59:59");
+        return query;
+      };
 
-      const { data: evalData, error } = await query;
-      if (error) throw error;
+      const evalData = await fetchAll<any>((f, t) => buildQuery().order("id").range(f, t));
 
       // Aggregate in JS
       const grouped = new Map<string, { evaluator_id: string; evaluator_name: string; dimension_value: string; total: number; count: number }>();
@@ -219,17 +226,18 @@ export async function GET(request: NextRequest) {
     const teamScores = [...contentTeamAssessments.values()].filter((a) =>
       a.itemType === "call_report" && (!from || a.at >= from) && (!to || a.at <= to + "T23:59:59"));
     if (teamScores.length) {
-      const ids = teamScores.map((a) => a.callReportId);
+      // De-duplicated, and read in chunks below (a long .in() overflows the URL)
+      const ids = [...new Set(teamScores.map((a) => a.callReportId))];
       const dimsByCr = new Map<string, any[]>();
       if (dimension === "writer") {
-        const { data } = await adminClient.from("call_report_writers").select("call_report_id, writer:writers(name)").in("call_report_id", ids);
+        const data = await fetchIn<any>(ids, (chunk, f, t) => adminClient.from("call_report_writers").select("call_report_id, writer:writers(name)").in("call_report_id", chunk).order("id").range(f, t)).catch(() => null);
         for (const w of (data as any[]) || []) {
           const writer = Array.isArray(w.writer) ? w.writer[0] : w.writer;
           if (writer?.name) dimsByCr.set(w.call_report_id, [...(dimsByCr.get(w.call_report_id) ?? []), writer.name]);
         }
       } else {
         const col = DIMENSION_COLUMN[dimension];
-        const { data } = await adminClient.from("call_reports").select(`id, ${col}`).in("id", ids);
+        const data = await fetchIn<any>(ids, (chunk, f, t) => adminClient.from("call_reports").select(`id, ${col}`).in("id", chunk).order("id").range(f, t)).catch(() => null);
         for (const cr of (data as any[]) || []) if (cr[col]) dimsByCr.set(cr.id, [cr[col]]);
       }
       const grouped = new Map<string, { by: string; byName: string; dimension_value: any; total: number; count: number }>();

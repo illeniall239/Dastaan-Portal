@@ -6,7 +6,7 @@ import { RateLimitPresets } from "@/lib/rate-limit-redis";
 import { formatTeamDisplayName } from "@/lib/management/team-display";
 import { PKT_TIME_ZONE } from "@/lib/utils/format-date";
 import { getProjectRatings } from "@/lib/management/project-ratings-server";
-import { fetchAll } from "@/lib/supabase/fetch-all";
+import { fetchIn } from "@/lib/supabase/fetch-all";
 
 export const dynamic = "force-dynamic";
 
@@ -83,9 +83,9 @@ export async function GET(request: NextRequest) {
 
     // 2. Single nested select — fetches ALL episodes (current + old versions) with
     //    embedded revisions, evaluations, and tracking in ONE round-trip.
-    //    Filters on call_report_id (small array) to avoid URL-length issues
-    //    that caused TypeError: fetch failed with .in(episode_id, largeArray).
-    const allEpisodes = await fetchAll<any>((f, t) => admin
+    //    Filters on call_report_id, in chunks: a long id list overflows the URL
+    //    (TypeError: fetch failed), and every active project's id is passed.
+    const allEpisodes = await fetchIn<any>(reportIds, (chunk, f, t) => admin
       .from("episodes")
       .select(`
         id, call_report_id, episode_number, created_at, original_submission_date, is_current,
@@ -93,17 +93,16 @@ export async function GET(request: NextRequest) {
         episodic_evaluations(episode_id, revision_id, submitted_at, original_submission_date, decision, evaluator_id, overall_average, overall_grade),
         episode_tracking(payment_request_date, payment_date, tracking_status)
       `).is("archived_at", null)
-      .in("call_report_id", reportIds)
+      .in("call_report_id", chunk)
       .order("episode_number", { ascending: true }).order("id").range(f, t));
 
     // 2b. Fetch call report (one-liner) evaluations for team-wise feedback
-    const { data: crEvals, error: crEvalsErr } = await admin
+    const crEvals = await fetchIn<any>(reportIds, (chunk, f, t) => admin
       .from("evaluator_forms")
       .select("call_report_id, evaluator_id, submitted_at, original_submission_date, created_at, average_score, decision")
-      .in("call_report_id", reportIds)
-      .not("submitted_at", "is", null);
-
-    if (crEvalsErr) throw new Error(`cr_evals: ${crEvalsErr.message}`);
+      .in("call_report_id", chunk)
+      .not("submitted_at", "is", null)
+      .order("id").range(f, t)).catch((e) => { throw new Error(`cr_evals: ${e.message}`); });
 
     // 3. Fetch evaluator→team mapping for team-wise feedback columns
     const [{ data: allTeams }, { data: allUsers }] = await Promise.all([

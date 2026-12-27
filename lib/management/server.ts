@@ -92,14 +92,6 @@ export async function getExecutiveSummary(): Promise<ExecutiveSummary> {
       const supabase = createAdminClient();
 
       try {
-        // Fetch call reports to get story IDs (avoiding nested query)
-        const { data: callReports } = await supabase
-          .from("call_reports")
-          .select("story_id")
-          .eq("meeting_type", "call_report");
-
-        const storyIds = [...new Set(callReports?.map((cr: any) => cr.story_id).filter(Boolean))];
-
         const [
           storiesRes,
           negotiationsRes,
@@ -108,13 +100,14 @@ export async function getExecutiveSummary(): Promise<ExecutiveSummary> {
           activeContractsRes,
           auditRes
         ] = await Promise.all([
-          // Total active projects (stories with call reports)
+          // Total active projects: unarchived call reports whose story isn't archived or rejected
+          // (a join filter, not an id list, which would overflow the URL; same set as the drill-down)
           supabase
-            .from("stories")
-            .select("*", { count: "exact", head: true })
-            .in("id", storyIds.length > 0 ? storyIds : ['00000000-0000-0000-0000-000000000000'])
-            .neq("status", "archived")
-            .neq("status", "rejected"),
+            .from("call_reports")
+            .select("id, stories!inner(status)", { count: "exact", head: true })
+            .eq("meeting_type", "call_report")
+            .is("archived_at", null)
+            .not("stories.status", "in", "(archived,rejected)"),
 
           // Negotiations (in progress + agreed) for pipeline value
           supabase
@@ -432,15 +425,18 @@ export async function getDepartmentWorkload(): Promise<DepartmentWorkload> {
       try {
         const [callReportsRes, evaluationsRes, oneLinerRes, legalRes, paymentsRes] = await Promise.all([
           supabase.from("call_reports").select("*", { count: "exact", head: true }),
-          supabase.from("evaluator_forms").select("submitted_at"),
+          // Only the counts are used: count them (fetching rows stops at 1000)
+          Promise.all([
+            supabase.from("evaluator_forms").select("*", { count: "exact", head: true }),
+            supabase.from("evaluator_forms").select("*", { count: "exact", head: true }).not("submitted_at", "is", null),
+          ]).then(([all, submitted]) => ({ total: all.count || 0, submitted: submitted.count || 0 })),
           supabase.from("one_liners").select("*", { count: "exact", head: true }).eq("decision", "pending"),
           supabase.from("legal_reviews").select("*", { count: "exact", head: true }).is("decided_at", null),
           supabase.from("payments").select("*", { count: "exact", head: true }).eq("status", "pending")
         ]);
 
-        const evaluations = evaluationsRes.data || [];
-        const assignedEvaluations = evaluations.length;
-        const completedEvaluations = evaluations.filter((e: any) => e.submitted_at).length;
+        const assignedEvaluations = evaluationsRes.total;
+        const completedEvaluations = evaluationsRes.submitted;
 
         return {
           contentTeam: {

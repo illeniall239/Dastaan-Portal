@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/client";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 export interface Notification {
   id: string;
@@ -28,19 +29,50 @@ export async function getUserNotificationsClient(limit: number = 20) {
     return [];
   }
 
-  const { data, error } = await supabase
-    .from("notifications")
-    .select("*")
-    .eq("user_id", user.id)
-    .order("created_at", { ascending: false })
-    .limit(limit);
-
-  if (error) {
+  // A page holds at most 1000 rows, so a limit above that is read in pages
+  try {
+    return await fetchAll<Notification>((from, to) =>
+      from >= limit
+        ? Promise.resolve({ data: [], error: null })
+        : supabase
+            .from("notifications")
+            .select("*")
+            .eq("user_id", user.id)
+            .order("created_at", { ascending: false })
+            .order("id")
+            .range(from, Math.min(to, limit - 1))
+    );
+  } catch (error) {
     console.error("Failed to fetch notifications:", error);
     return [];
   }
+}
 
-  return data as Notification[];
+/**
+ * Get the total number of notifications for the current user
+ */
+export async function getNotificationCountClient() {
+  const supabase = createClient();
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    return 0;
+  }
+
+  const { count, error } = await supabase
+    .from("notifications")
+    .select("*", { count: "exact", head: true })
+    .eq("user_id", user.id);
+
+  if (error) {
+    console.error("Failed to fetch notification count:", error);
+    return 0;
+  }
+
+  return count || 0;
 }
 
 /**

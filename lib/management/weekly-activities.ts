@@ -1,4 +1,5 @@
 import { createAdminClient } from '@/lib/supabase/admin';
+import { fetchAll } from '@/lib/supabase/fetch-all';
 import { handleError } from '@/lib/errors';
 import { PKT_TIME_ZONE } from "@/lib/utils/format-date";
 
@@ -45,7 +46,8 @@ export async function getWeeklyActivities(): Promise<WeeklyActivity[]> {
     const yesterdayStart = new Date(todayStart.getTime() - 24 * 60 * 60 * 1000);
 
     // TRY 1: Fetch from audit logs
-    const { data: auditLogs } = await supabase
+    // A busy week can pass 1000 rows (one page), so read every page
+    const auditLogs = await fetchAll((from, to) => supabase
       .from('audit_logs')
       .select(`
         id,
@@ -61,7 +63,9 @@ export async function getWeeklyActivities(): Promise<WeeklyActivity[]> {
         )
       `)
       .gte('timestamp', sevenDaysAgo.toISOString())
-      .order('timestamp', { ascending: false });
+      .order('timestamp', { ascending: false })
+      .order('id')
+      .range(from, to)).catch(() => null); // on error fall back to the source tables, as before
 
     // Process audit logs if available
     if (auditLogs && auditLogs.length > 0) {

@@ -3,7 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getProjectRatings } from "@/lib/management/project-ratings-server";
 import { requireApiAuth } from "@/lib/api/auth";
 import { PKT_TIME_ZONE } from "@/lib/utils/format-date";
-import { fetchAll } from "@/lib/supabase/fetch-all";
+import { fetchAll, fetchIn } from "@/lib/supabase/fetch-all";
 import { pickPerVersion } from "@/lib/evaluations/team-versions";
 
 export const dynamic = "force-dynamic";
@@ -62,14 +62,16 @@ async function fetchMetricData(
 ): Promise<DrillDownResult> {
   switch (metric) {
     case "ideas_logged": {
-      const { data } = await admin
+      // Every row (the dialog has Load more)
+      const data = await fetchAll((from, to) => admin
         .from("call_reports")
         .select("id, working_title, writer_name, created_at, evaluation_status")
         .eq("team_id", teamId)
         .eq("meeting_type", "call_report")
         .is("archived_at", null)
         .order("created_at", { ascending: false })
-        .limit(200);
+        .order("id")
+        .range(from, to));
       const { overall } = await getProjectRatings();
 
       return {
@@ -91,13 +93,15 @@ async function fetchMetricData(
 
     case "oneliner_evals": {
       // Use denormalized team_id on evaluator_forms — no member query needed
-      const { data } = await admin
+      // Every row (the dialog has Load more)
+      const data = await fetchAll((from, to) => admin
         .from("evaluator_forms")
         .select("id, average_score, decision, closing_remarks, submitted_at, call_reports(working_title), users!evaluator_id(name)")
         .eq("team_id", teamId)
         .not("submitted_at", "is", null)
         .order("submitted_at", { ascending: false })
-        .limit(200);
+        .order("id")
+        .range(from, to));
 
       return {
         columns: onelinerEvalCols,
@@ -156,12 +160,14 @@ async function fetchMetricData(
       const crIds = (teamCrs || []).map((c: any) => c.id);
       if (crIds.length === 0) return emptyResult(episodeReceivedCols);
 
-      const { data } = await admin
+      // Every episode, so the list matches the card's count (the dialog shows them a page at a time)
+      const data = await fetchAll<any>((f, t) => admin
         .from("episodes")
         .select("id, episode_number, title, created_at, approval_status, call_report:call_reports!call_report_id(working_title)").is("archived_at", null)
         .in("call_report_id", crIds)
         .order("created_at", { ascending: false })
-        .limit(200);
+        .order("id")
+        .range(f, t));
 
       return {
         columns: episodeReceivedCols,
@@ -177,26 +183,39 @@ async function fetchMetricData(
 
     case "approved":
     case "rejected": {
-      // Single query — no need to fetch CR IDs first
-      const { data } = await admin
-        .from("call_reports")
-        .select("id, working_title, writer_name, created_at")
-        .eq("team_id", teamId)
-        .eq("meeting_type", "call_report")
-        .is("archived_at", null)
-        .eq("evaluation_status", metric === "approved" ? "approved" : "rejected")
-        .order("created_at", { ascending: false })
-        .limit(200);
-      const { overall } = await getProjectRatings();
+      // The set the card counts (team_performance view): distinct stories whose one-liner an active
+      // member of this team decided as approved / rejected. (call_reports has no "approved" status.)
+      const { data: members } = await admin.from("users").select("id").eq("team_id", teamId).eq("status", "active");
+      const memberIds = (members || []).map((m: any) => m.id);
+      if (memberIds.length === 0) return emptyResult(approvalCols);
 
+      const [decided, { overall }] = await Promise.all([
+        fetchAll((from, to) => admin
+          .from("one_liners")
+          .select("story_id, decided_at, stories(title, call_reports(id, working_title, writer_name))")
+          .in("decided_by", memberIds)
+          .eq("decision", metric)
+          .not("story_id", "is", null)
+          .order("decided_at", { ascending: false })
+          .order("id")
+          .range(from, to)),
+        getProjectRatings(),
+      ]);
+
+      const seen = new Set<string>();
       return {
         columns: approvalCols,
-        rows: (data || []).map((r: any) => ({
-          working_title: r.working_title || "—",
-          writer_name: r.writer_name || "—",
-          current_average_score: overall.get(r.id)?.oneLiner?.score.toFixed(1) ?? "—", // the project's rating (Team Overview rule)
-          created_at: fmtDate(r.created_at),
-        })),
+        rows: decided
+          .filter((r: any) => !seen.has(r.story_id) && seen.add(r.story_id))
+          .map((r: any) => {
+            const cr = r.stories?.call_reports?.[0];
+            return {
+              working_title: cr?.working_title || r.stories?.title || "—",
+              writer_name: cr?.writer_name || "—",
+              current_average_score: (cr && overall.get(cr.id)?.oneLiner?.score.toFixed(1)) ?? "—", // the project's rating (Team Overview rule)
+              created_at: fmtDate(r.decided_at),
+            };
+          }),
       };
     }
 
@@ -243,11 +262,14 @@ async function fetchMetricData(
 
       // Left-join episodic_evaluations scoped to these episodes via FK
       // instead of fetching ALL episodic_evaluations globally
-      const { data: episodes } = await admin
+      // Every page (a team's episodes pass 1000 in time), the project ids in chunks
+      const episodes = await fetchIn<any>(crIds, (chunk, from, to) => admin
         .from("episodes")
         .select("id, episode_number, title, call_report_id, created_at, original_submission_date, episodic_evaluations(id)").is("archived_at", null)
-        .in("call_report_id", crIds)
-        .not("episodic_evaluations.submitted_at", "is", null);
+        .in("call_report_id", chunk)
+        .not("episodic_evaluations.submitted_at", "is", null)
+        .order("id")
+        .range(from, to));
 
       // Episodes where episodic_evaluations array is empty = pending
       const pending = (episodes || [])

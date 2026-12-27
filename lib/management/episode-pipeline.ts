@@ -162,6 +162,13 @@ export async function getDramasWithEpisodes(): Promise<DramaWithEpisodes[]> {
 export async function getEpisodesForDrama(callReportId: string): Promise<EpisodeWithProgress[]> {
   const supabase = createAdminClient();
 
+  // Episodes are linked by call_report_id, or (older rows) by the project's story. PostgREST can't take a
+  // SQL subquery inside .or(), so look the story up first.
+  const { data: cr } = await supabase.from('call_reports').select('story_id').eq('id', callReportId).maybeSingle();
+  const linkFilter = cr?.story_id
+    ? `call_report_id.eq.${callReportId},story_id.eq.${cr.story_id}`
+    : `call_report_id.eq.${callReportId}`;
+
   // Get episodes for this call report
   const { data: episodes, error } = await supabase
     .from('episodes')
@@ -173,7 +180,7 @@ export async function getEpisodesForDrama(callReportId: string): Promise<Episode
         evaluator_id
       )
     `).is('archived_at', null)
-    .or(`call_report_id.eq.${callReportId},story_id.in.(select id from stories where call_report_id = '${callReportId}')`)
+    .or(linkFilter)
     .order('episode_number', { ascending: true });
 
   if (error) {
@@ -259,12 +266,15 @@ export async function getAllEpisodesAndEvaluatorsBatch(
 
   for (let i = 0; i < episodeIds.length; i += CHUNK_SIZE) {
     const chunk = episodeIds.slice(i, i + CHUNK_SIZE);
-    const { data, error } = await supabase
+    // Each chunk is paged too (a page holds at most 1000 rows); a failed chunk is skipped, as before
+    const data = await fetchAll((f, t) => supabase
       .from('episodic_evaluations')
       .select('id, episode_id, evaluator_id, overall_average, overall_grade, created_at, events')
-      .in('episode_id', chunk);
+      .in('episode_id', chunk)
+      .order('id')
+      .range(f, t)).catch(() => null);
 
-    if (!error && data) {
+    if (data) {
       allEvaluations.push(...data);
     }
   }

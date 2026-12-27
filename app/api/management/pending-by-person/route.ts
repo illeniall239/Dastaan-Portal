@@ -35,8 +35,8 @@ export async function GET(request: NextRequest) {
       admin.from("teams").select("id, name, team_head_id"),
       admin.from("users").select("id, name, role, team_id, email").eq("status", "active").order("name"),
       admin.from("call_reports").select("id, team_id, working_title, created_at, original_submission_date").is("archived_at", null).eq("meeting_type", "call_report"),
-      admin.from("evaluator_forms").select("evaluator_id, call_report_id").not("submitted_at", "is", null),
       // More than 1000 rows: read every page
+      fetchAll((from, to) => admin.from("evaluator_forms").select("evaluator_id, call_report_id").not("submitted_at", "is", null).order("id").range(from, to)).then((data) => ({ data })),
       fetchAll((from, to) => admin.from("episodes").select("id, call_report_id, episode_number, title, created_at, original_submission_date").is("archived_at", null).not("call_report_id", "is", null).order("id").range(from, to)),
       fetchAll((from, to) => admin.from("episodic_evaluations").select("evaluator_id, episode_id").not("submitted_at", "is", null).not("overall_average", "is", null).order("id").range(from, to)),
       getProjectRatings(),
@@ -123,14 +123,17 @@ export async function GET(request: NextRequest) {
       const crMap = new Map(allCrs.map((cr) => [cr.id, cr]));
 
       // Fetch detailed eval data with scores and evaluator names + revision counts
-      const [{ data: detailedCrEvals }, { data: detailedEpEvals }, epRevisions] = await Promise.all([
-        admin.from("evaluator_forms")
+      // More than 1000 rows: read every page (a single read stops at 1000 and drops the rest)
+      const [detailedCrEvals, detailedEpEvals, epRevisions] = await Promise.all([
+        fetchAll((from, to) => admin.from("evaluator_forms")
           .select("call_report_id, average_score, submitted_at, evaluator:users!evaluator_id(id, name)")
-          .not("submitted_at", "is", null),
-        admin.from("episodic_evaluations")
+          .not("submitted_at", "is", null)
+          .order("id").range(from, to)),
+        fetchAll((from, to) => admin.from("episodic_evaluations")
           .select("episode_id, overall_average, overall_grade, submitted_at, evaluator:users!evaluator_id(id, name)")
           .not("submitted_at", "is", null)
-          .not("overall_average", "is", null),
+          .not("overall_average", "is", null)
+          .order("id").range(from, to)),
         fetchAll((from, to) => admin.from("episode_revisions")
           .select("episode_id").order("id").range(from, to)),
       ]);

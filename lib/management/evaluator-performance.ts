@@ -62,10 +62,12 @@ export async function getEvaluatorOverview(): Promise<EvaluatorOverview> {
 
     // Use admin client to bypass RLS
     // Get all call report evaluations with timestamps
-    const { data: callReportEvals } = await adminClient
+    // Every page: the forms pass 1000 rows in time (a failed read leaves the list empty, as before)
+    const callReportEvals = await fetchAll<any>((f, t) => adminClient
       .from("evaluator_forms")
       .select("evaluator_id, created_at, submitted_at")
-      .not("submitted_at", "is", null);
+      .not("submitted_at", "is", null)
+      .order("id").range(f, t)).catch(() => null);
 
     // Get all episodic evaluations with timestamps
     const episodicEvals = await fetchAll<any>((f, t) => adminClient

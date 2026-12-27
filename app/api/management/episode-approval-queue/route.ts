@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getProjectRatings } from "@/lib/management/project-ratings-server";
+import { fetchIn } from "@/lib/supabase/fetch-all";
 
 export const dynamic = "force-dynamic";
 
@@ -53,14 +54,17 @@ export async function GET(_request: NextRequest) {
         .is("archived_at", null)
         .is("call_report.archived_at", null)
         .order("episode_number", { ascending: true })
+        .order("id")
         .range(from, to)),
+      // Paging needs a unique order, or rows can repeat or go missing between pages
       allRows<any>((from, to) => adminClient
         .from("episodic_evaluations_with_type")
         .select("episode_id, revision_id, evaluator_id, overall_average, created_at")
         .not("episode_id", "is", null)
+        .order("id")
         .range(from, to)),
-      allRows<any>((from, to) => adminClient.from("episode_discussions").select("episode_id").range(from, to)),
-      allRows<any>((from, to) => adminClient.from("episode_revisions").select("episode_id").range(from, to)),
+      allRows<any>((from, to) => adminClient.from("episode_discussions").select("episode_id").order("id").range(from, to)),
+      allRows<any>((from, to) => adminClient.from("episode_revisions").select("episode_id").order("id").range(from, to)),
     ]);
 
     if (episodesData.length === 0) {
@@ -108,10 +112,12 @@ export async function GET(_request: NextRequest) {
 
     const callReportMap: Record<string, { workingTitle: string; displayId: string }> = {};
     if (callReportIds.length > 0) {
-      const { data: crs } = await adminClient
+      // Every project with an episode in the queue: read the ids in chunks (a long .in() overflows the URL)
+      const crs = await fetchIn<any>(callReportIds, (chunk, f, t) => adminClient
         .from("call_reports")
         .select("id, working_title, call_report_id")
-        .in("id", callReportIds);
+        .in("id", chunk)
+        .order("id").range(f, t)).catch(() => null);
       for (const cr of crs || []) {
         callReportMap[cr.id] = {
           workingTitle: cr.working_title || cr.call_report_id || "",

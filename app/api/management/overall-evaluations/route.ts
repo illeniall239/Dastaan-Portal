@@ -4,6 +4,7 @@ import { logger } from '@/lib/logger';
 import { applyRateLimit } from '@/lib/api-middleware';
 import { RateLimitPresets } from '@/lib/rate-limit-redis';
 import { requireApiAuth } from "@/lib/api/auth";
+import { fetchAll } from '@/lib/supabase/fetch-all';
 
 export async function GET(request: NextRequest) {
   try {
@@ -17,7 +18,8 @@ export async function GET(request: NextRequest) {
     const supabase = createAdminClient();
 
     // Fetch evaluations with associated project and evaluator information
-    const { data: evaluations, error } = await supabase
+    // Every page: the forms pass 1000 rows in time
+    const { data: evaluations, error } = await fetchAll<any>((from, to) => supabase
       .from('evaluator_forms')
       .select(`
         id,
@@ -40,7 +42,9 @@ export async function GET(request: NextRequest) {
         )
       `)
       .not('average_score', 'is', null)
-      .order('created_at', { ascending: false });
+      .order('created_at', { ascending: false })
+      .order('id')
+      .range(from, to)).then((data) => ({ data, error: null }), (error: Error) => ({ data: null, error }));
 
     if (error) {
       logger.error('Error fetching evaluations:', error);

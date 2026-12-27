@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getProjectRatings } from "@/lib/management/project-ratings-server";
 import { requireApiAuth } from "@/lib/api/auth";
 import { PKT_TIME_ZONE } from "@/lib/utils/format-date";
+import { fetchAll } from "@/lib/supabase/fetch-all";
 
 export const dynamic = "force-dynamic";
 
@@ -47,14 +48,17 @@ async function fetchMetricData(
     case "active_projects": {
       // Single query on call_reports (the actual "ideas") instead of
       // 2 sequential queries (all CRs for story_ids → stories)
-      const [{ data }, { overall }] = await Promise.all([
-        admin
+      // Same set the Active Projects card counts (lib/management/server.ts); every row, read in pages
+      const [data, { overall }] = await Promise.all([
+        fetchAll((from, to) => admin
           .from("call_reports")
-          .select("id, working_title, writer_name, created_at, evaluation_status")
+          .select("id, working_title, writer_name, created_at, evaluation_status, stories!inner(status)")
           .eq("meeting_type", "call_report")
           .is("archived_at", null)
+          .not("stories.status", "in", "(archived,rejected)")
           .order("created_at", { ascending: false })
-          .limit(200),
+          .order("id")
+          .range(from, to)),
         getProjectRatings(),
       ]);
 
@@ -150,19 +154,21 @@ async function fetchMetricData(
 
     case "weekly_activities": {
       const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
-      const { data } = await admin
+      // Every action the Weekly Activities card counts, read in pages
+      const data = await fetchAll((from, to) => admin
         .from("audit_logs")
-        .select("id, action, table_name, timestamp, users(name)")
+        .select("id, action, entity_type, timestamp, performer:users!audit_logs_performed_by_fkey(name)")
         .gte("timestamp", weekAgo)
         .order("timestamp", { ascending: false })
-        .limit(200);
+        .order("id")
+        .range(from, to));
 
       return {
         columns: activityCols,
-        rows: (data || []).map((r: any) => ({
-          user: (r as any).users?.name || "—",
+        rows: data.map((r: any) => ({
+          user: r.performer?.name || "—",
           action: fmt(r.action),
-          table_name: fmt(r.table_name),
+          table_name: fmt(r.entity_type),
           timestamp: fmtDateTime(r.timestamp),
         })),
       };
